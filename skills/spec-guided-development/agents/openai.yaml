@@ -1,0 +1,6 @@
+interface:
+  display_name: "Spec-guided development"
+  short_description: "명세 기반 요구 결정, 문서 경계 관리와 변경 검증을 연결하는 범용 개발 스킬"
+  default_prompt: "Use $spec-guided-development to implement this change against the current project specifications."
+policy:
+  allow_implicit_invocation: true

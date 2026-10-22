@@ -1,0 +1,285 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parents[1] / 'scripts' / 'sdd.py'
+
+class WorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
+        self.put('policy.md', 'Retain records.')
+        self.put('ui.md', 'Cancel action')
+        self.put('src/app.py', 'value = 1\n')
+        self.put('tests/test_app.py', '# existing test')
+        self.put('proposal.md', 'Change retention; approved scope to be decided.')
+        self.put('draft.md', 'Retain records and allow cancellation.')
+        self.config = {'version': 1, 'documents': [
+            {'id': 'policy', 'path': 'policy.md', 'kind': 'behavior', 'depends_on': [], 'code': ['src/**'], 'tests': ['tests/**']},
+            {'id': 'ui', 'path': 'ui.md', 'kind': 'design', 'depends_on': ['policy'], 'code': [], 'tests': []}],
+            'checks': [{'name': 'test', 'argv': [sys.executable, '-c', 'print("ok")'], 'timeout': 10}]}
+        self.save_config()
+        self.plan = {'version': 1, 'documents': [{'id': 'policy', 'draft': 'draft.md', 'criteria': ['cancel']}, {'id': 'ui', 'unchanged': True, 'criteria': ['cancel']}],
+                     'scope': ['policy.md', 'src/*', 'tests/*'],
+                     'criteria': [{'id': 'cancel', 'description': 'Cancellation preserves records', 'checks': ['test']}]}
+        self.save_plan()
+
+    def save_plan(self):
+        self.put('plan.json', json.dumps(self.plan))
+
+    def put(self, name, value):
+        p = self.root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(value, encoding='utf-8')
+
+    def save_config(self):
+        self.put('.sdd/config.json', json.dumps(self.config))
+
+    def cli(self, *args, expected=0):
+        result = subprocess.run([sys.executable, str(SCRIPT), '--root', str(self.root), *args], capture_output=True, text=True)
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def prepare(self):
+        self.cli('prepare', '--change', 'retention', '--proposal', 'proposal.md', '--plan', 'plan.json')
+
+    def approve(self):
+        self.cli('record-approval', '--change', 'retention', '--evidence', 'user-message:42; chose option 2')
+        self.put('policy.md', (self.root / 'draft.md').read_text())
+
+    def test_valid_and_transitive_impact(self):
+        self.cli('validate')
+        out = self.cli('impact', '--path', 'src/app.py')
+        self.assertEqual(out['affected_documents'], ['policy', 'ui'])
+        self.assertIn('tests/test_app.py', out['test_candidates'])
+
+    def test_staging_without_content_change_preserves_verification(self):
+        self.prepare()
+        self.approve()
+        self.cli('verify', '--change', 'retention', '--run')
+        subprocess.run(['git', '-C', str(self.root), 'add', '.'], check=True)
+        self.assertTrue(self.cli('status', '--change', 'retention')['mechanically_ready'])
+
+    def test_missing_document_allows_status_pause_and_discard(self):
+        self.prepare()
+        (self.root / 'policy.md').unlink()
+        self.assertFalse(self.cli('status', '--change', 'retention')['mechanically_ready'])
+        self.cli('pause', '--change', 'retention', '--evidence', 'investigate missing document')
+        self.cli('discard', '--change', 'retention', '--evidence', 'abandon incomplete change')
+        self.assertEqual(self.cli('status', '--change', 'retention')['state'], 'discarded')
+
+    def test_invalid_reference_and_duplicate(self):
+        self.config['documents'][1]['depends_on'] = ['missing']
+        self.save_config()
+        self.cli('validate', expected=1)
+        self.config['documents'][1]['id'] = 'policy'
+        self.save_config()
+        self.cli('validate', expected=1)
+
+    def test_cycles_and_escape(self):
+        self.config['documents'][0]['depends_on'] = ['ui']
+        self.save_config()
+        self.cli('validate', expected=1)
+        self.config['documents'][0]['depends_on'] = []
+        self.config['documents'][0]['path'] = '../outside.md'
+        self.save_config()
+        self.cli('validate', expected=1)
+
+    def test_proposal_approval_and_stale_verification(self):
+        self.prepare()
+        self.cli('verify', '--change', 'retention', '--run', expected=1)
+        self.approve()
+        self.cli('verify', '--change', 'retention', '--run')
+        self.assertTrue(self.cli('status', '--change', 'retention')['mechanically_ready'])
+        self.put('new-source.py', 'changed')
+        self.assertFalse(self.cli('status', '--change', 'retention')['mechanically_ready'])
+
+    def test_changed_proposal_requires_new_approval(self):
+        self.prepare()
+        self.approve()
+        self.put('proposal.md', 'different scope')
+        self.cli('verify', '--change', 'retention', '--run', expected=1)
+
+    def test_failure_never_ready(self):
+        self.config['checks'][0]['argv'] = [sys.executable, '-c', 'raise SystemExit(3)']
+        self.save_config()
+        self.prepare()
+        self.approve()
+        self.cli('verify', '--change', 'retention', '--run', expected=1)
+        self.assertFalse(self.cli('status', '--change', 'retention')['mechanically_ready'])
+
+    def test_empty_checks_not_success(self):
+        self.prepare()
+        self.approve()
+        self.config['checks'] = []
+        self.save_config()
+        self.cli('verify', '--change', 'retention', '--run', expected=1)
+
+    def test_scope_id_traversal_and_no_overwrite(self):
+        self.cli('prepare', '--change', '../bad', '--proposal', 'proposal.md', '--plan', 'plan.json', expected=1)
+        self.prepare()
+        self.cli('prepare', '--change', 'retention', '--proposal', 'proposal.md', '--plan', 'plan.json', expected=1)
+
+    def test_git_impact_includes_untracked_deleted(self):
+        subprocess.run(['git', '-C', str(self.root), 'add', '.'], check=True)
+        (self.root / 'src/app.py').unlink()
+        out = self.cli('impact')
+        self.assertIn('src/app.py', out['changed_paths'])
+        self.assertIn('policy', out['affected_documents'])
+
+    def test_no_implicit_execution_and_invalid_config(self):
+        self.prepare()
+        self.approve()
+        self.cli('verify', '--change', 'retention', expected=1)
+        self.config['checks'] = [{'name': 'bad', 'argv': 'echo unsafe'}]
+        self.save_config()
+        self.cli('validate', expected=1)
+
+    def test_mutating_check_and_timeout_fail(self):
+        self.config['checks'][0]['argv'] = [sys.executable, '-c', 'from pathlib import Path; Path("src/app.py").write_text("new")']
+        self.save_config()
+        self.prepare()
+        self.approve()
+        out = self.cli('verify', '--change', 'retention', '--run', expected=1)
+        self.assertFalse(out['files_unchanged_during_checks'])
+        self.config['checks'][0].update(argv=[sys.executable, '-c', 'import time; time.sleep(2)'], timeout=0.05)
+        self.save_config()
+        self.cli('record-approval', '--change', 'retention', '--evidence', 'user approved revised validation')
+        out = self.cli('verify', '--change', 'retention', '--run', expected=1)
+        self.assertEqual(out['results'][0]['error'], 'TimeoutExpired')
+
+    def test_config_change_and_deletion_invalidate(self):
+        self.prepare()
+        self.approve()
+        self.cli('verify', '--change', 'retention', '--run')
+        (self.root / 'src/app.py').unlink()
+        self.assertFalse(self.cli('status', '--change', 'retention')['mechanically_ready'])
+        self.put('src/app.py', 'value = 1\n')
+        self.cli('verify', '--change', 'retention', '--run')
+        self.config['checks'][0]['timeout'] = 11
+        self.save_config()
+        self.assertFalse(self.cli('status', '--change', 'retention')['mechanically_ready'])
+
+    def test_nested_root_rejected(self):
+        self.put('nested/.sdd/config.json', json.dumps({'version': 1, 'documents': [], 'checks': []}))
+        result = subprocess.run([sys.executable, str(SCRIPT), '--root', str(self.root / 'nested'), 'impact'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+
+    def test_committed_rename_and_untracked_impact(self):
+        subprocess.run(['git', '-C', str(self.root), 'add', '.'], check=True)
+        subprocess.run(['git', '-C', str(self.root), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'baseline'], check=True)
+        (self.root / 'src/app.py').rename(self.root / 'src/renamed.py')
+        out = self.cli('impact')
+        self.assertIn('src/app.py', out['changed_paths'])
+        self.assertIn('src/renamed.py', out['changed_paths'])
+        self.cli('impact', '--base', 'no-such-revision', expected=1)
+
+    def test_ignored_canonical_doc_invalidates(self):
+        self.put('.gitignore', 'policy.md\n')
+        self.prepare()
+        self.approve()
+        self.cli('verify', '--change', 'retention', '--run')
+        self.put('policy.md', 'Changed ignored canonical policy')
+        self.assertFalse(self.cli('status', '--change', 'retention')['mechanically_ready'])
+
+    def test_noncanonical_path_rejected(self):
+        self.config['documents'][0]['path'] = './policy.md'
+        self.save_config()
+        self.cli('validate', expected=1)
+
+    def test_approved_spec_mismatch_blocks_verification(self):
+        self.prepare()
+        self.approve()
+        self.put('policy.md', 'DELETE ALL RECORDS')
+        self.cli('verify', '--change', 'retention', '--run', expected=1)
+
+    def test_draft_or_context_change_invalidates_approval(self):
+        self.prepare()
+        self.approve()
+        self.put('draft.md', 'Different contract')
+        self.assertFalse(self.cli('status', '--change', 'retention')['approval_current'])
+        self.put('draft.md', 'Retain records and allow cancellation.')
+        self.put('ui.md', 'Changed dependency')
+        self.cli('verify', '--change', 'retention', '--run', expected=1)
+
+    def test_missing_criterion_check_rejected(self):
+        self.plan['criteria'][0]['checks'] = []
+        self.save_plan()
+        self.cli('prepare', '--change', 'retention', '--proposal', 'proposal.md', '--plan', 'plan.json', expected=1)
+
+    def test_missing_affected_document_and_unmapped_changes(self):
+        self.plan['documents'] = self.plan['documents'][:1]
+        self.save_plan()
+        self.cli('prepare', '--change', 'retention', '--proposal', 'proposal.md', '--plan', 'plan.json', expected=1)
+
+    def test_unplanned_file_cannot_pass(self):
+        self.prepare()
+        self.approve()
+        self.put('unplanned.py', 'unreviewed')
+        self.cli('verify', '--change', 'retention', '--run', expected=1)
+
+    def test_completion_requires_review_and_survives_artifact_removal(self):
+        self.prepare()
+        self.approve()
+        self.cli('verify', '--change', 'retention', '--run')
+        self.cli('complete', '--change', 'retention', '--evidence', 'done', expected=1)
+        self.cli('record-review', '--change', 'retention', '--evidence', 'review: criteria and regression alignment checked')
+        self.cli('complete', '--change', 'retention', '--evidence', 'review:42')
+        for name in ('proposal.md', 'plan.json', 'draft.md'):
+            (self.root / name).unlink()
+        out = self.cli('status', '--change', 'retention')
+        self.assertEqual(out['state'], 'completed')
+        self.assertTrue(out['completion_current'])
+        self.put('src/app.py', 'changed later')
+        self.assertFalse(self.cli('status', '--change', 'retention')['completion_current'])
+
+    def test_review_is_invalidated_by_change(self):
+        self.prepare()
+        self.approve()
+        self.cli('verify', '--change', 'retention', '--run')
+        self.cli('record-review', '--change', 'retention', '--evidence', 'review:42')
+        self.put('src/app.py', 'later change')
+        self.cli('complete', '--change', 'retention', '--evidence', 'done', expected=1)
+
+    def test_pause_resume_discard_are_explicit(self):
+        self.prepare()
+        self.approve()
+        self.cli('pause', '--change', 'retention', '--evidence', 'user pauses')
+        self.cli('verify', '--change', 'retention', '--run', expected=1)
+        self.cli('resume', '--change', 'retention', '--evidence', 'user resumes')
+        self.cli('discard', '--change', 'retention', '--evidence', 'cancel requested')
+        self.assertEqual(self.cli('status', '--change', 'retention')['state'], 'discarded')
+        self.assertEqual((self.root / 'policy.md').read_text(), 'Retain records and allow cancellation.')
+
+    def test_each_affected_document_needs_criterion(self):
+        self.plan['documents'][1]['criteria'] = []
+        self.save_plan()
+        self.cli('prepare', '--change', 'retention', '--proposal', 'proposal.md', '--plan', 'plan.json', expected=1)
+
+    def test_criterion_results_and_regression_commands(self):
+        self.config['checks'].append({'name': 'unused', 'argv': [sys.executable, '-c', 'raise SystemExit(3)']})
+        self.save_config()
+        self.prepare()
+        self.approve()
+        result = self.cli('verify', '--change', 'retention', '--run')
+        self.assertEqual(result['criteria'], [{'id': 'cancel', 'checks': ['test'], 'passed': True}])
+        self.assertEqual([r['name'] for r in result['results']], ['test'])
+        self.plan['regression_checks'] = ['unused']
+        self.save_plan()
+        self.cli('record-approval', '--change', 'retention', '--evidence', 'approved regression coverage')
+        self.cli('verify', '--change', 'retention', '--run', expected=1)
+
+    def test_terminal_does_not_require_current_config_or_proposal(self):
+        self.prepare()
+        self.cli('discard', '--change', 'retention', '--evidence', 'cancelled before implementation')
+        (self.root / '.sdd/config.json').unlink()
+        (self.root / 'proposal.md').unlink()
+        self.assertEqual(self.cli('status', '--change', 'retention')['state'], 'discarded')
+
+if __name__ == '__main__':
+    unittest.main()
