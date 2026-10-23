@@ -2,6 +2,8 @@
 
 Python 3.10+ and Git are required; no external Python package is needed. `<tool>` is this skill's absolute `scripts/sdd.py` path. `<root>` is the target Git repository root. Run from the confirmed project context (`CLAUDE_PROJECT_DIR` when supplied by the host, otherwise the discovered project root). Normal users need no slash commands.
 
+This page describes change approval/verification mechanics. Shared specification revision checks use the separate [freshness helper](freshness.md), which needs no Git repository. Graph-based analysis has an optional [Graphify dependency](graphify.md).
+
 ## Project configuration
 
 Create `.sdd/config.json` by indexing actual authoritative files, not a compulsory document taxonomy:

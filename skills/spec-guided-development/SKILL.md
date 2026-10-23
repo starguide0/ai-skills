@@ -7,6 +7,16 @@ description: Use when implementing or changing project behavior, resolving confl
 
 Keep approved intent, implementation and verification aligned across changes and sessions.
 
+## Choose project adoption scope
+
+Reuse an existing project decision. If none exists, inspect the project and briefly explain which persistent facts need owners, the proposed documents and maintenance cost. Offer choices: use existing contracts without adding a documentation system; manage the minimum necessary specifications; or manage specifications with Graphify search and relationship analysis. Let the user choose before scaffolding. Ordinary implementation requests do not authorize a project-wide documentation migration. Existing contracts still apply in every mode.
+
+Create planning, design, architecture, schema or verification documents only when a concrete consumer and independently maintained facts justify them. Reuse executable schemas and existing documents. Present missing behavior as unresolved rather than inventing it to populate a template. Record the chosen mode in an existing project guidance/config location and revisit only when project needs change. A choice of documentation mode does not approve unspecified functional changes.
+
+For managed specifications, use [shared freshness](references/freshness.md): audit on adoption/resumption and before dependent edits, check the published hash before spec-dependent responses, reread on change, and acknowledge per chat. Begin/end markers are advisory and never block other readers. Publication does not approve a specification or prove implementation. Use the current disk contents when reconciling changes; Git is history, not a freshness boundary.
+
+For graph-backed management, load the upstream **graphify** skill as described in [Graphify dependency](references/graphify.md). Validate corpus coverage and index freshness before using relationships. Do not require Graphify for basic edits or treat inferred relationships as authoritative constraints.
+
 ## Determine the relevant contract
 
 Read project instructions, authoritative specifications, affected code and tests. Use an existing index or `.sdd/config.json`. Start with the requested behavior and trace its consumers, state transitions, data and permissions when their contract may change. Record gaps in coverage rather than claiming the whole project was checked.
@@ -29,7 +39,9 @@ Show the concrete current → proposed behavior, affected contracts and acceptan
 
 ## Prepare a reviewable change
 
-For material contract changes, prepare a short proposal and candidate contents for changed canonical documents. Keep candidates separate until approval. Include affected consumers even when their contracts remain unchanged, linking each to acceptance or regression criteria. Reuse the project's existing change artifacts; do not add a second PRD/history layer.
+In existing-contracts-only mode, resolve material changes with a concrete in-chat delta and applicable existing project artifacts; do not scaffold the managed lifecycle below. Recommend managed adoption when persistent unresolved contracts justify it, but preserve the user's choice.
+
+In managed modes, for material contract changes, prepare a short proposal and candidate contents for changed canonical documents. Keep candidates separate until approval. Include affected consumers even when their contracts remain unchanged, linking each to acceptance or regression criteria. Reuse the project's existing change artifacts; do not add a second PRD/history layer.
 
 Use [tooling](references/tooling.md) to bind the approved proposal, document candidates, affected-document decisions and validation commands. Commands are for the agent/CI; users can continue in natural language. Cosmetic edits can use ordinary project checks without this change protocol.
 
@@ -51,4 +63,4 @@ On resumption, read active state, canonical documents and Git changes before tru
 
 Completion preserves approved document hashes, criterion results and review evidence. Temporary proposal/candidate files may then be retired through the project's Git workflow. Keep current facts in canonical documents and history in Git; retain rationale only where it supports future decisions. Historical completion stays recorded even when later work makes it no longer current.
 
-Use one writer per repository/change; reconcile competing work before verification. Other skills may supply implementation techniques but must not create a second approval workflow or source of truth. Report what changed, what was verified and what remains unresolved. Completion does not grant permission to commit, publish or deploy.
+Serialize implementation and verification in a shared worktree; reconcile competing edits before verification. Advisory specification freshness supports multiple readers but does not make concurrent code writes safe. Other skills may supply implementation techniques but must not create a second approval workflow or source of truth. Report what changed, what was verified and what remains unresolved. Completion does not grant permission to commit, publish or deploy.
