@@ -17,6 +17,8 @@ For managed specifications, use [shared freshness](references/freshness.md): aud
 
 For graph-backed management, load the upstream **graphify** skill as described in [Graphify dependency](references/graphify.md). Validate corpus coverage and index freshness before using relationships. Do not require Graphify for basic edits or treat inferred relationships as authoritative constraints.
 
+Before installing Graphify or changing its installed version, explain the package/version, isolated destination, purpose and network download, and obtain explicit user approval for that installation. Choosing graph-backed management alone is not installation consent. Reuse approval for the same stated installation; never invent approval evidence. If declined or deferred, continue with source-document search and basic SDD without installing.
+
 ## Determine the relevant contract
 
 Read project instructions, authoritative specifications, affected code and tests. Use an existing index or `.sdd/config.json`. Start with the requested behavior and trace its consumers, state transitions, data and permissions when their contract may change. Record gaps in coverage rather than claiming the whole project was checked.

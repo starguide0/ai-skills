@@ -12,7 +12,10 @@ VERSION = '0.9.94'
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--env', type=Path, required=True)
+    parser.add_argument('--approval-evidence', required=True, help='Reference to explicit user consent for this package/version and destination; caller assertion, not authentication')
     args = parser.parse_args()
+    if not args.approval_evidence.strip():
+        parser.error('--approval-evidence must reference actual user consent')
     env = args.env.resolve()
     if not env.exists():
         venv.EnvBuilder(with_pip=True).create(env)
@@ -29,6 +32,7 @@ def main():
     shutil.copy2(package / 'skill-agents.md', destination / 'SKILL.md')
     shutil.copytree(package / 'skills/agents/references', destination / 'references', dirs_exist_ok=True)
     print(json.dumps({'python': str(python), 'skill': str(destination / 'SKILL.md'), 'version': VERSION,
+                      'approval_evidence': args.approval_evidence,
                       'integration': 'Explicit skill loading; no global hooks, watcher or service installed'}))
 
 
