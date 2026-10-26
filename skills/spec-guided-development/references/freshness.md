@@ -1,6 +1,6 @@
 # Shared specification freshness
 
-Use `scripts/freshness.py` for on-demand publication of a folder-based specification revision. This is an advisory protocol: no resident process, watcher, read lock or automatic host hook. Agent Skills discovery does not by itself run checks on every turn; the agent must call this helper, or the host must provide an independently configured hook.
+Use `scripts/freshness.py` for on-demand publication of a folder-based specification revision. This is an advisory protocol: no resident process, watcher, read lock or automatic host registration. The [event runner](hooks.md) performs deterministic audits and checks when invoked by a host adapter. Agent Skills discovery alone does not run it on every turn.
 
 After the user selects managed specifications, configure the actual canonical folders/files in `.sdd/freshness.json`:
 
@@ -25,7 +25,7 @@ python <tool> --root <root> end --session <chat-id>
 - Before editing specifications: `begin`. After the coherent edit: `end` computes the hash and clears only that session's marker. Run `end` even when changes were made through another editing tool. On failure/interruption the marker remains visible; do not automatically clear another session based on age. Confirm its work ended before closing that session's marker.
 - If an editing marker exists, other chats may continue and read the current files. Mark the view as provisional; do not report that the representative hash proves current disk contents or treat partial edits as approved requirements. Reconcile again before final completion.
 
-The publication describes the last successful scan, not a transactional snapshot. Two equal scans reduce unstable publication; concurrent writes can still occur afterward. `published:false` requests a later retry without locking readers. Independent publisher processes are not serialized. Publication/session records use whole-file replacement, but cross-file transactions and tamper-proof proof of reading are not provided. Recovery occurs when an agent runs an audit; no activity means no automatic recovery. Approval and implementation state remain separate from this content hash.
+The publication describes the last successful scan, not a transactional snapshot. Two equal scans reduce unstable publication; concurrent writes can still occur afterward. `published:false` requests a later retry without locking readers. Publisher processes serialize scanning and replacement through a nonwaiting OS file guard; process exit releases it. Publication/session records use whole-file replacement, but cross-file transactions and tamper-proof proof of reading are not provided. Recovery occurs on an audit from an agent or host event; no activity means no automatic recovery. Approval and implementation state remain separate from this content hash. The event runner may publish intermediate edits while preserving editing markers.
 
 ## Graph freshness
 

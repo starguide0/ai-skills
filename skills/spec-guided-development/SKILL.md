@@ -19,6 +19,8 @@ Create planning, design, architecture, schema or verification documents only whe
 
 ## Refresh the relevant evidence
 
+When the host supports event integration, use the [deterministic event runner](references/hooks.md) for disk audits and revision comparison. An adapter must invoke it and deliver its JSON output; the skill alone does not install hooks. Do not infer freshness from an event's successful exit or automatically acknowledge reading. Treat retry/error results as unverified and preserve nonblocking reads.
+
 For managed local specifications, use [shared freshness](references/freshness.md), or an existing equivalent revision mechanism. Audit on adoption/resumption and before dependent edits. Check the published revision before spec-dependent responses; reread on change and acknowledge per chat. Editing markers inform readers without blocking them. Publication is neither approval nor implementation evidence. Current disk contents determine what exists; Git supplies history.
 
 Start with the requested behavior and trace consumers, state transitions, data and permissions whose contracts could change. Use the existing index, graph or `.sdd/config.json`. Validate graph freshness and original evidence before relying on relationships. Missing edges mean unknown coverage, not independence. Report the scope actually inspected.

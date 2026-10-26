@@ -1,4 +1,4 @@
-"""On-demand SDD content publication; advisory editing state, no watcher or locks."""
+"""On-demand SDD publication; nonblocking readers, serialized publishers, no watcher."""
 import argparse
 import fnmatch
 import hashlib
@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import re
 import sys
+import os
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from sdd import safe, read_json, write_json, require, object_hash
@@ -65,7 +67,47 @@ def editors(root):
     return [read_json(p) for p in sorted(folder.glob('*.json'))] if folder.exists() else []
 
 
+@contextmanager
+def publication_guard(root):
+    """Serialize publishers only. OS releases the guard on process exit."""
+    root = root.resolve()
+    path = safe(root, STATE + '/publisher.lock')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a+b') as handle:
+        if path.stat().st_size == 0:
+            handle.write(b'0')
+            handle.flush()
+        handle.seek(0)
+        acquired = False
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            acquired = True
+        except OSError:
+            pass
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                handle.seek(0)
+                if os.name == 'nt':
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 def publish(root):
+    with publication_guard(root) as acquired:
+        if not acquired:
+            return {'published': False, 'publisher_busy': True, 'retry_required': True}
+        return publish_observation(root)
+
+
+def publish_observation(root):
     first = scan(root)
     second = scan(root)
     if first != second:
