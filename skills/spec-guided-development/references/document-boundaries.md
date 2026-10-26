@@ -30,6 +30,6 @@ For every added paragraph, identify the decision or action it supports for a rea
 | completed | Matching specification contents, selected checks and alignment review recorded |
 | discarded | Workflow abandoned; files were not automatically reverted |
 
-During approved work, canonical documents may already hold target contents. Read the change state and Git diff to know what is not yet implemented. Do not embed repeated progress logs in the canonical spec. On completion the runtime record retains evidence, while temporary change inputs can be removed. Commit/preserve evidence through the project's normal review workflow if it must survive machine changes; an ignored local record alone is not a shared audit trail.
+These states describe the bundled helper; reuse equivalent project states rather than creating a second ledger. Depending on project merge conventions, approved targets may live in candidates or canonical documents. Read work state and current files to distinguish intent from implementation. Do not embed repeated progress logs in canonical specs. Preserve verification evidence through the project's normal workflow, and review ownership before retiring temporary inputs; an ignored local record alone is not a shared audit trail.
 
 The index is file-level. Fine-grained requirement IDs and arbitrary prose links are not automatically validated. Declared dependencies assist impact analysis; they cannot prove completeness of semantic relationships.

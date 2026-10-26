@@ -58,6 +58,90 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(out['affected_documents'], ['policy', 'ui'])
         self.assertIn('tests/test_app.py', out['test_candidates'])
 
+    def test_source_cannot_be_proposal_or_draft(self):
+        self.cli('prepare', '--change', 'bad', '--proposal', 'src/app.py', '--plan', 'plan.json', expected=1)
+        self.plan['documents'][0]['draft'] = 'tests/test_app.py'
+        self.save_plan()
+        self.cli('prepare', '--change', 'bad', '--proposal', 'proposal.md', '--plan', 'plan.json', expected=1)
+
+    def test_deletion_staging_preserves_verification(self):
+        subprocess.run(['git', '-C', str(self.root), 'add', '.'], check=True)
+        self.prepare(); self.approve()
+        (self.root / 'src/app.py').unlink()
+        self.cli('verify', '--change', 'retention', '--run')
+        subprocess.run(['git', '-C', str(self.root), 'add', '-u'], check=True)
+        self.assertTrue(self.cli('status', '--change', 'retention')['mechanically_ready'])
+
+    def test_other_proposal_does_not_hide_source_changes(self):
+        self.prepare(); self.approve()
+        self.cli('verify', '--change', 'retention', '--run')
+        self.put('.sdd/changes/theme/proposal.md', 'Independent theme proposal')
+        self.assertTrue(self.cli('status', '--change', 'retention')['mechanically_ready'])
+        self.put('.sdd/changes/theme/execute.py', 'unexpected code')
+        self.cli('verify', '--change', 'retention', '--run', expected=1)
+
+    def test_manual_criterion_needs_current_evidence(self):
+        self.config['checks'] = []
+        self.save_config()
+        self.plan['criteria'][0]['checks'] = []
+        self.plan['criteria'][0]['manual'] = {'procedure': 'Inspect the cancellation screen with assistive technology'}
+        self.save_plan()
+        self.prepare(); self.approve()
+        self.cli('verify', '--change', 'retention', '--run')
+        self.cli('record-review', '--change', 'retention', '--evidence', 'review', expected=1)
+        self.put('.sdd/runtime/evidence.txt', 'Reviewer inspected all acceptance conditions: pass')
+        self.cli('record-manual', '--change', 'retention', '--criterion', 'cancel', '--reviewer', 'qa-user', '--result', 'pass', '--evidence-file', '.sdd/runtime/evidence.txt')
+        self.cli('record-review', '--change', 'retention', '--evidence', 'actual review')
+        self.put('.sdd/runtime/evidence.txt', 'Changed result: failed')
+        self.cli('complete', '--change', 'retention', '--evidence', 'done', expected=1)
+
+    def test_manual_completion_and_post_completion_evidence_freshness(self):
+        self.config['checks'] = []
+        self.save_config()
+        self.plan['criteria'][0].update(checks=[], manual={'procedure': 'Inspect preserved records and accessible cancellation'})
+        self.save_plan(); self.prepare(); self.approve()
+        self.cli('verify', '--change', 'retention', '--run')
+        self.put('.sdd/runtime/evidence.txt', 'Inspected recorded version; preserved records and accessible action pass')
+        args = ('record-manual', '--change', 'retention', '--criterion', 'cancel', '--reviewer', 'qa', '--evidence-file', '.sdd/runtime/evidence.txt')
+        self.cli(*args, '--result', 'fail')
+        self.cli('record-review', '--change', 'retention', '--evidence', 'review', expected=1)
+        self.cli(*args, '--result', 'pass')
+        self.cli('record-review', '--change', 'retention', '--evidence', 'review')
+        self.cli('complete', '--change', 'retention', '--evidence', 'completed inspection')
+        status = self.cli('status', '--change', 'retention')
+        self.assertTrue(status['completion_current'])
+        self.assertEqual(status['closure']['criteria'], [{'id': 'cancel', 'passed': True}])
+        (self.root / '.sdd/runtime/evidence.txt').unlink()
+        self.assertFalse(self.cli('status', '--change', 'retention')['completion_current'])
+
+    def test_manual_null_is_not_an_approved_procedure(self):
+        self.plan['criteria'][0]['manual'] = None
+        self.save_plan()
+        self.cli('prepare', '--change', 'bad', '--proposal', 'proposal.md', '--plan', 'plan.json', expected=1)
+
+    def test_manual_record_does_not_replace_failing_automated_check(self):
+        self.plan['criteria'][0]['manual'] = {'procedure': 'Inspect UI'}
+        self.config['checks'][0]['argv'] = [sys.executable, '-c', 'raise SystemExit(1)']
+        self.save_plan(); self.save_config(); self.prepare(); self.approve()
+        self.cli('verify', '--change', 'retention', '--run', expected=1)
+        self.put('.sdd/runtime/evidence.txt', 'Manual pass cannot override automatic failure')
+        self.cli('record-manual', '--change', 'retention', '--criterion', 'cancel', '--reviewer', 'qa', '--result', 'pass', '--evidence-file', '.sdd/runtime/evidence.txt', expected=1)
+
+    def test_mapped_json_in_proposal_folder_remains_implementation(self):
+        self.config['documents'][0]['code'].append('.sdd/changes/runtime.json')
+        self.save_config(); self.prepare(); self.approve()
+        self.put('.sdd/changes/runtime.json', '{"enabled":true}')
+        self.cli('verify', '--change', 'retention', '--run', expected=1)
+
+    def test_real_behavior_assertions_reject_spec_only_implementation(self):
+        self.put('src/app.py', 'def allowed(day):\n    return day <= 14\n')
+        self.put('tests/test_app.py', 'import runpy\nf=runpy.run_path("src/app.py")["allowed"]\nassert f(30)\nassert not f(31)\n')
+        self.config['checks'][0]['argv'] = [sys.executable, 'tests/test_app.py']
+        self.save_config(); self.prepare(); self.approve()
+        self.cli('verify', '--change', 'retention', '--run', expected=1)
+        self.put('src/app.py', 'def allowed(day):\n    return day <= 30\n')
+        self.cli('verify', '--change', 'retention', '--run')
+
     def test_staging_without_content_change_preserves_verification(self):
         self.prepare()
         self.approve()

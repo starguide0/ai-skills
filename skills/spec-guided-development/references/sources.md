@@ -1,6 +1,6 @@
 # Sources and adaptation
 
-Original independent implementation; no upstream runtime dependency or verbatim skill vendoring.
+The SDD instructions and core helpers are independently implemented. The three sources below informed the design; they are not runtime dependencies. Optional graph analysis depends on the separately installed Graphify skill and package described in [Graphify integration](graphify.md).
 
 - Matt Pocock: https://github.com/mattpocock/skills — selective clarification, domain language and investigation techniques. Do not inherit an unconditional interview or issue tracker as the canonical specification.
 - Addy Osmani: https://github.com/addyosmani/agent-skills — explicit assumptions, boundaries, acceptance and verification. Replace blanket phase approval with approval of consequential unresolved contract deltas; reuse existing authorization.

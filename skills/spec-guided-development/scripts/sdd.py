@@ -12,6 +12,17 @@ import tempfile
 
 CONFIG = '.sdd/config.json'
 RUNTIME = '.sdd/runtime/'
+CHANGE_INPUTS = '.sdd/changes/'
+DOCUMENT_SUFFIXES = {'.md', '.txt', '.json', '.yaml', '.yml'}
+
+
+def mapped_implementation(cfg, name):
+    return any(fnmatch.fnmatchcase(name, pattern) for doc in cfg['documents'] for pattern in doc['code'] + doc['tests'])
+
+
+def proposal_material(cfg, name):
+    return (name.startswith(CHANGE_INPUTS) and Path(name).suffix.lower() in DOCUMENT_SUFFIXES
+            and name not in {doc['path'] for doc in cfg['documents']} and not mapped_implementation(cfg, name))
 
 
 def require(condition, message):
@@ -117,13 +128,17 @@ def split_paths(data):
 def inventory(root, excluded=()):
     git_root(root)
     names = set(split_paths(git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard')))
-    names.update(d['path'] for d in config(root)['documents'])
+    cfg = config(root)
+    names.update(d['path'] for d in cfg['documents'])
     result = {}
     for name in sorted(names):
-        if name.startswith(RUNTIME) or name in excluded:
+        if name.startswith(RUNTIME) or name in excluded or proposal_material(cfg, name):
             continue
         path = safe(root, name)
         require(not path.is_dir(), 'Submodules/directories require separate verification: ' + name)
+        require(not (root / name).is_symlink(), 'Symlink inputs require separate verification: ' + name)
+        if not path.exists():
+            continue  # Absence is identical before and after git add -u.
         mode = '120000' if (root / name).is_symlink() else ('100755' if os.name != 'nt' and path.exists() and path.stat().st_mode & 0o111 else '100644')
         result[name] = {'content': digest(path), 'mode': path.stat().st_mode, 'index_mode': mode} if path.is_file() else None
     # Configuration must participate even if .sdd is ignored.
@@ -222,7 +237,11 @@ def plan_data(root, cfg, state):
         seen.add(ident)
         require(isinstance(criterion.get('description'), str) and criterion['description'].strip(), 'Criterion description required')
         names = criterion.get('checks')
-        require(isinstance(names, list) and names and all(isinstance(x, str) and x in checks for x in names), 'Each criterion needs existing executable checks')
+        require(isinstance(names, list) and all(isinstance(x, str) and x in checks for x in names), 'Criterion checks must reference existing executable checks')
+        manual = criterion.get('manual')
+        if 'manual' in criterion:
+            require(isinstance(manual, dict) and isinstance(manual.get('procedure'), str) and manual['procedure'].strip(), 'Manual criterion requires a procedure')
+        require(names or manual is not None, 'Each criterion needs executable checks or a manual procedure')
         selected.update(names)
     coverage = {}
     for entry in plan['documents']:
@@ -236,7 +255,9 @@ def plan_data(root, cfg, state):
     require(len(set(artifacts)) == len(artifacts), 'Change input files must be distinct')
     for name in artifacts:
         require(name != CONFIG and not name.startswith(RUNTIME) and name not in {d['path'] for d in docs.values()}, 'Change input overlaps canonical data')
+        require(Path(name).suffix.lower() in DOCUMENT_SUFFIXES and not mapped_implementation(cfg, name), 'Change input must be documentation, not source/test material')
         require(safe(root, name).is_file(), 'Missing change input')
+        require(safe(root, name) not in {safe(root, d['path']) for d in docs.values()}, 'Change input aliases a canonical document')
     # Bind unchanged context too: a new policy elsewhere requires an explicit reapproval.
     context = {d['path']: digest(safe(root, d['path'])) for d in docs.values() if d['id'] not in ids or next(x for x in plan['documents'] if x['id'] == d['id']).get('unchanged')}
     binding = object_hash({'inputs': {p: digest(safe(root, p)) for p in artifacts}, 'context': context, 'config': digest(safe(root, CONFIG))})
@@ -274,9 +295,24 @@ def assess(root, cfg, state):
     verification = state.get('verification')
     ready = bool(not problems and verification and verification['passed'] and verification['snapshot'] == fingerprint)
     review = state.get('review')
-    reviewed = bool(ready and review and review['snapshot'] == fingerprint and review['binding'] == state['approval']['binding'])
+    manual = state.get('manual', {})
+    criteria_results = []
+    for criterion in package['criteria']:
+        evidence = manual.get(criterion['id'])
+        manual_ok = 'manual' not in criterion
+        if not manual_ok and evidence:
+            try:
+                manual_ok = (evidence['result'] == 'pass' and evidence['snapshot'] == fingerprint
+                             and evidence['binding'] == state['approval']['binding']
+                             and digest(safe(root, evidence['file'])) == evidence['digest'])
+            except (OSError, ValueError, KeyError):
+                manual_ok = False
+        criteria_results.append({'id': criterion['id'], 'passed': bool(ready and manual_ok)})
+    manual_complete = all(c['passed'] for c in criteria_results)
+    reviewed = bool(ready and manual_complete and review and review['snapshot'] == fingerprint and review['binding'] == state['approval']['binding'])
     return {'approval_current': True, 'mechanically_ready': ready, 'review_current': reviewed,
-            'problems': problems, 'changed_paths': paths, 'impact': affected, 'snapshot': fingerprint}
+            'problems': problems, 'changed_paths': paths, 'impact': affected, 'snapshot': fingerprint,
+            'criteria_results': criteria_results, 'manual_complete': manual_complete}
 
 
 def main():
@@ -303,6 +339,12 @@ def main():
         p = sub.add_parser(command)
         p.add_argument('--change', required=True)
         p.add_argument('--evidence', required=True)
+    p = sub.add_parser('record-manual')
+    p.add_argument('--change', required=True)
+    p.add_argument('--criterion', required=True)
+    p.add_argument('--reviewer', required=True)
+    p.add_argument('--result', choices=('pass', 'fail'), required=True)
+    p.add_argument('--evidence-file', required=True)
     args = parser.parse_args()
     root = args.root.resolve()
     # Terminal records remain inspectable after their temporary inputs or config disappear.
@@ -316,6 +358,8 @@ def main():
             if state['state'] == 'completed':
                 try:
                     result['completion_current'] = state['closure']['snapshot'] == snapshot(root, state['closure']['artifacts'])
+                    for evidence in state['closure'].get('manual', {}).values():
+                        result['completion_current'] = result['completion_current'] and digest(safe(root, evidence['file'])) == evidence['digest']
                 except (OSError, ValueError, KeyError, TypeError):
                     result['completion_current'] = False
             return result, 0
@@ -359,7 +403,7 @@ def main():
         if state['state'] == 'paused':
             result['mechanically_ready'] = result['review_current'] = False
         return result, 0
-    require(args.command == 'verify' or args.evidence.strip(), 'Evidence/reason required')
+    require(args.command in ('verify', 'record-manual') or args.evidence.strip(), 'Evidence/reason required')
     if args.command == 'resume':
         require(state['state'] == 'paused', 'Change is not paused')
         state['state'] = 'approved' if approved(root, cfg, state) else 'proposed'
@@ -373,11 +417,25 @@ def main():
         state['state'] = 'approved'
         state['verification'] = None
         state['review'] = None
+        state['manual'] = {}
         write_json(path, state)
         return {'state': 'approval-recorded', 'limit': 'Caller supplied evidence; not authenticated human consent.'}, 0
     assessment = assess(root, cfg, state)
+    if args.command == 'record-manual':
+        require(assessment['mechanically_ready'], 'Run current structural/automated verification first')
+        require(any(c['id'] == args.criterion and 'manual' in c for c in state['approval']['package']['criteria']), 'Criterion has no approved manual procedure')
+        require(args.reviewer.strip(), 'Reviewer required')
+        evidence = safe(root, args.evidence_file)
+        require(evidence.is_file() and evidence.stat().st_size, 'Nonempty manual evidence file required')
+        require(evidence != path, 'Evidence cannot be its own change record')
+        state.setdefault('manual', {})[args.criterion] = {'reviewer': args.reviewer, 'result': args.result,
+            'file': relative(args.evidence_file), 'digest': digest(evidence), 'snapshot': assessment['snapshot'], 'binding': state['approval']['binding']}
+        state['review'] = None
+        write_json(path, state)
+        return {'recorded': True, 'result': args.result, 'limit': 'Caller-supplied review evidence, not authenticated human inspection'}, 0
     if args.command == 'record-review':
         require(assessment['mechanically_ready'], 'Run current checks and resolve plan mismatches before review')
+        require(assessment['manual_complete'], 'Current passing manual evidence required for every manual criterion')
         state['review'] = {'snapshot': assessment['snapshot'], 'binding': state['approval']['binding'], 'evidence': args.evidence,
                            'criteria': [c['id'] for c in state['approval']['package']['criteria']]}
         write_json(path, state)
@@ -387,14 +445,13 @@ def main():
         state['state'] = 'completed'
         state['closure'] = {'snapshot': assessment['snapshot'], 'artifacts': state['approval']['package']['artifacts'],
                             'evidence': args.evidence, 'expected_documents': state['approval']['package']['expected'],
-                            'criteria': state['verification']['criteria'], 'coverage': state['approval']['package']['coverage'], 'review': state['review'],
+                            'criteria': assessment['criteria_results'], 'manual': state.get('manual', {}), 'coverage': state['approval']['package']['coverage'], 'review': state['review'],
                             'head': subprocess.run(['git', '-C', str(root), 'rev-parse', '--verify', 'HEAD'], capture_output=True, text=True).stdout.strip() or None}
         write_json(path, state)
-        return {'state': 'completed', 'temporary_inputs_may_be_removed': state['closure']['artifacts']}, 0
+        return {'state': 'completed', 'change_inputs_for_cleanup_review': state['closure']['artifacts']}, 0
     require(args.run, 'Review check commands, then pass --run to execute')
     require(assessment['approval_current'], 'Approval missing or approved inputs/context changed')
     require(not assessment['problems'], '; '.join(assessment['problems']))
-    require(cfg['checks'], 'No checks configured; cannot claim verified')
     # Clear previous evidence before attempting execution, including interrupted runs.
     state['verification'] = None
     state['review'] = None
@@ -412,10 +469,11 @@ def main():
         except (OSError, subprocess.TimeoutExpired) as exc:
             results.append({'name': check['name'], 'exit_code': None, 'error': type(exc).__name__})
     after = snapshot(root, package['artifacts'])
-    passed = bool(results) and all(r['exit_code'] == 0 for r in results) and before == after and approved(root, cfg, state)
+    passed = all(r['exit_code'] == 0 for r in results) and before == after and approved(root, cfg, state)
     outcomes = {r['name']: r['exit_code'] == 0 for r in results}
     state['verification'] = {'passed': passed, 'snapshot': after, 'results': results, 'files_unchanged_during_checks': before == after,
-                             'criteria': [{'id': c['id'], 'checks': c['checks'], 'passed': all(outcomes.get(n, False) for n in c['checks'])} for c in package['criteria']]}
+                             'criteria': [{'id': c['id'], 'checks': c['checks'], 'passed': 'manual' not in c and all(outcomes.get(n, False) for n in c['checks'])} for c in package['criteria']],
+                             'manual_pending': [c['id'] for c in package['criteria'] if 'manual' in c]}
     write_json(path, state)
     return state['verification'], 0 if passed else 1
 
