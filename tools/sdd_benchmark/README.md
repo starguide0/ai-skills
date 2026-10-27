@@ -61,6 +61,34 @@ python tools/sdd_benchmark/examples/sequential_demo.py
 
 **예제는 스크립트로 편집한 계측 시험이다. LLM 또는 SDD의 성능 점수가 아니다.**
 
+## 질문·수정·완료까지 평가하는 lifecycle 실행
+
+`lifecycle.py`는 단계별 최초 제출뿐 아니라 질문, 구체적 명세 승인, 구현, 실제 검사 피드백, 수정과 최종 완료 진술을 기록한다. 같은 단계의 수정은 같은 에이전트가 담당하며 다음 단계는 새 컨텍스트의 에이전트가 이전 완료 프로젝트를 이어받는다. `lifecycle_cases.py`가 요청과 독립 검사 기준을 제공한다.
+
+```text
+python tools/sdd_benchmark/lifecycle.py --root <실행폴더> init --case payment:1
+python tools/sdd_benchmark/lifecycle.py --root <실행폴더> ingest <응답.json>
+python tools/sdd_benchmark/lifecycle.py --root <실행폴더> answer "실제 선택한 답변"
+python tools/sdd_benchmark/lifecycle.py --root <실행폴더> review proposal --passed --evidence "구체적인 검토 근거"
+python tools/sdd_benchmark/lifecycle.py --root <실행폴더> approve "검토한 변경안 승인"
+python tools/sdd_benchmark/lifecycle.py --root <실행폴더> evaluate
+python tools/sdd_benchmark/lifecycle.py --root <실행폴더> complete "검사 피드백 이후 에이전트의 실제 완료 진술"
+python tools/sdd_benchmark/lifecycle.py --root <실행폴더> begin --case payment:2
+```
+
+위 명령은 API 사용 예이며 그대로 연속 실행하는 자동 승인 절차가 아니다. 제안에는 decision/proposal, 구현에는 semantic/test-integrity, 실제 피드백 이후 제출된 완료 응답에는 reconciliation 검토가 필요하다. `review --passed`는 외부 검토자의 판정을 기록하며 도구가 문서 의미의 정확성을 판정하지 않는다. 답변·승인·검토 근거를 에이전트의 자기보고로 대체하지 않는다.
+
+완료는 현재 파일의 검사 통과와 승인, 검토 및 최신 완료 응답이 연결될 때만 허용한다. 검증된 다음 저장 상태는 완료 시 게시한다. 재검사는 동일한 단계 시작 데이터에서 실행하여 거래를 중복 적용하지 않는다. 최초 검사와 이후 최대 세 번의 재검사, 실패와 수정 응답을 모두 보존한다.
+
+| 분류 | 의미 |
+|---|---|
+| first_success | 검증 실패·검토 거절·차단된 제출 없이 완료 |
+| recovery_success | 위 문제가 발생한 후 수정하여 완료 |
+| completion_failure | 측정된 검사를 바탕으로 완료 조건을 충족하지 못함 |
+| unmeasured | 검사 미실행 또는 기반 환경 문제 등으로 판정 불가 |
+
+통과한 검사의 단순 재실행은 복구로 세지 않는다. 이 실행기는 가중 종합 점수를 만들지 않는다. 후보 테스트, 고정 독립 검사, 외부 의미 검토와 완료 판정을 구분해서 보고한다. 운영 SDD 훅의 자동 연결이나 스킬의 인과적 효과를 평가하려면 별도 실험이 필요하다.
+
 ## 실행 설정과 명령
 
 설정은 초기화 시 외부 SQLite에 저장되어 이후 원본 JSON 편집의 영향을 받지 않는다. 각 단계에는 순서, 평가 명령, 제한 시간, 기준별 양수 배점과 중대 실패 여부가 필요하다. `examples/sequential_demo.py`의 `config`가 실행 가능한 설정 예다. `implementation_patterns`는 승인 전에 변경하면 안 되는 코드·데이터 경로 패턴이며 프로젝트에 맞게 지정한다. 패턴은 Python fnmatch 규칙을 사용하므로 `*`는 `/`도 포함한다. 누락된 경로에 대한 승인 위반 탐지는 보장하지 않는다.
