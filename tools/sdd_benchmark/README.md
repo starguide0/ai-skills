@@ -28,6 +28,28 @@ flowchart LR
 
 ## 실행 예제
 
+### 실제 에이전트의 누적 서비스 평가
+
+`series.py`와 `suites/`는 결제·재고/주문·문서 협업을 각각 8단계씩 변경하는 평가다. 같은 시나리오를 3회 실행하며, 진행자가 매 단계 새 컨텍스트의 에이전트를 연결한다. 스크립트만 실행해서 LLM 평가가 자동으로 수행되지는 않는다.
+
+실제 72단계 실행의 결과와 점수 해석은 [누적 변경 평가](../../docs/spec-guided-development/SEQUENTIAL-BENCHMARK-RESULTS-2026-10-27.md)에 있다. 기본 점수·승인 게이트·자체 테스트·의미 리뷰를 함께 확인한다.
+
+```text
+python tools/sdd_benchmark/series.py init <새-평가-폴더>
+python tools/sdd_benchmark/series.py begin <평가-폴더/payment-r1> 1
+python tools/sdd_benchmark/series.py ingest <평가-폴더/payment-r1> 1 <응답.json>
+python tools/sdd_benchmark/candidate_checks.py <평가-폴더/payment-r1>
+python tools/sdd_benchmark/series.py finalize <평가-폴더/payment-r1> 1
+python tools/sdd_benchmark/report_series.py <평가-폴더>
+python tools/sdd_benchmark/approval_diffs.py <평가-폴더>
+```
+
+`begin`이 만든 프롬프트를 새 에이전트에 전달하고, 질문·제안에 대한 `ingest`의 응답은 같은 단계의 에이전트에 전달한다. 구현 제출 전에는 `finalize`하지 않는다. 다음 단계는 이전 단계의 `finalize` 후 시작한다. 각 응답 반영과 단계 종결은 한 번만 실행한다. Windows에서는 자식 프로세스도 UTF-8로 출력하도록 `PYTHONUTF8=1`을 지정한다.
+
+Docker 실행에는 로컬 이미지와 실행 권한이 필요하다. 이미지 식별자는 `series.py`에 고정돼 있다. 다른 환경에서 이미지를 바꾸려면 새 실행을 초기화하기 전에 변경하고 조건을 기록한다. 시작한 실행의 평가기·기준을 수정하지 않는다. 상세 조건과 한계는 [실행 규칙](../../docs/spec-guided-development/SEQUENTIAL-BENCHMARK-PROTOCOL-2026-10-27.md)을 따른다.
+
+### 프로브 자체의 계측 예제
+
 저장소 루트에서 실행한다.
 
 ```text
