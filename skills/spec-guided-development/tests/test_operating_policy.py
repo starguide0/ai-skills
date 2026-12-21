@@ -43,11 +43,11 @@ class OperatingPolicyTests(unittest.TestCase):
         text = (skill/'SKILL.md').read_text(encoding='utf-8')
         self.assertIn('assets/operating-policy.json', text)
         self.assertIn('context', text)
-        for name in ('document-boundaries.md', 'phase-harness.md', 'batch-review.md', 'sources.md'):
+        for name in ('document-boundaries.md', 'phase-harness.md', 'batch-review.md', 'sources.md', 'graphify.md'):
             self.assertNotIn(name, text)
             self.assertFalse((skill/'references'/name).exists())
         for path in (skill/'references').glob('*.md'):
-            for name in ('document-boundaries.md', 'phase-harness.md', 'batch-review.md'):
+            for name in ('document-boundaries.md', 'phase-harness.md', 'batch-review.md', 'graphify.md'):
                 self.assertNotIn('](' + name + ')', path.read_text(encoding='utf-8'))
 
 

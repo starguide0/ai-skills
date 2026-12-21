@@ -416,8 +416,6 @@ python $specTool --root $specExample cases --spec specs/booking.json --cases tes
 
 검증 AI는 파일 저장마다 호출하지 않습니다. 관련 구현을 마친 시점의 `implementation-ready` 이벤트로 검사와 별도 검토를 실행합니다. 네이티브 훅의 설치·신뢰·결과 전달은 호스트 연결과 실제 확인이 필요합니다. 스킬 파일이 있다는 이유만으로 자동 실행을 주장하지 않습니다.
 
-Graphify는 필요한 경우 코드·관계 탐색을 돕는 선택 도구입니다. 기존 설치를 확인하고 새 설치·버전 변경은 사용자 동의를 받습니다. 생성 Markdown이나 추론한 관계를 프로젝트 정책으로 승격하지 않습니다.
-
 ## 상세 사용 안내
 
 - [명세 문법·생성·관측 계약](references/executable-specifications.md)
@@ -425,6 +423,5 @@ Graphify는 필요한 경우 코드·관계 탐색을 돕는 선택 도구입니
 - [대표 해시와 세션별 최신성](references/freshness.md)
 - [호스트 이벤트 연결](references/hooks.md)
 - [검토·보정 실행기](references/pipeline.md)
-- [선택적 Graphify](references/graphify.md)
 
 기계 검사는 선언된 규칙과 실행한 사례를 대상으로 합니다. 사용자 의도가 모두 기록됐는지, 어댑터가 실제 상태를 관측하는지, 모든 분기·관계를 포함했는지는 별도 검토 대상입니다. 다음 AI에게는 확인된 근거와 이 불확실성을 함께 전달합니다.

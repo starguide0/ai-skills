@@ -79,16 +79,6 @@ class FreshnessTests(unittest.TestCase):
         self.put('.sdd/freshness.json', json.dumps({'version': 1, 'roots': ['../escape']}))
         with self.assertRaises(ValueError): self.call('publish')
 
-    def test_graph_tracks_spec_and_output(self):
-        digest = self.call('publish')['hash']
-        self.put('graphify-out/graph.json', '{}')
-        self.call('graph-record', hash=digest, graph='graphify-out/graph.json')
-        self.assertTrue(self.call('graph-status')['current_for_published_spec'])
-        self.put('graphify-out/graph.json', '{"changed": true}')
-        self.assertFalse(self.call('graph-status')['current_for_published_spec'])
-        self.put('specs/policy.md', 'Unpublished')
-        with self.assertRaises(ValueError): self.call('graph-record', hash=digest, graph='graphify-out/graph.json')
-
     def test_unstable_scan_does_not_replace_last_publication(self):
         digest = self.call('publish')['hash']
         with patch.object(f, 'scan', side_effect=[{'hash': 'a', 'files': {}}, {'hash': 'b', 'files': {}}]):
@@ -101,14 +91,6 @@ class FreshnessTests(unittest.TestCase):
         self.put('specs/generated/output.json', '{}')
         os.utime(self.root / 'specs/policy.md', (1, 1))
         self.assertEqual(self.call('publish')['hash'], digest)
-
-    def test_new_publication_invalidates_graph(self):
-        digest = self.call('publish')['hash']
-        self.put('graphify-out/graph.json', '{}')
-        self.call('graph-record', hash=digest, graph='graphify-out/graph.json')
-        self.put('specs/policy.md', 'Next revision')
-        self.call('publish')
-        self.assertFalse(self.call('graph-status')['current_for_published_spec'])
 
     def test_deleted_file_root_publishes_and_does_not_block_reader(self):
         self.put('.sdd/freshness.json', json.dumps({'version': 1, 'roots': ['specs/policy.md']}))

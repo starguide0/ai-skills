@@ -408,20 +408,25 @@ class Workflow:
                           next_action='review_and_trust_codex_hook' if configured else 'inspect_codex_hook')
         return result
 
-    def start(self, ident, request, evidence, *, setup_codex=False):
+    def start(self, ident, request, evidence, *, setup_codex=False, scope=None):
         sdd.require(isinstance(request, str) and request.strip() and isinstance(evidence, str) and evidence.strip(),
                     'Request and its caller-supplied evidence are required')
+        normalized_scope = registration.normalize_scope(scope)
         with trust_baseline.scoped(**self.trust_kwargs()), guard(self.root, ident):
             directory = self.directory(ident)
             if (directory / 'run.json').exists():
                 old = self.load(ident)
                 sdd.require(old['request'] == request and old['request_evidence'] == evidence
-                            and old.get('setup_codex', False) == setup_codex,
+                            and old.get('setup_codex', False) == setup_codex
+                            and old.get('discovery_scope') == normalized_scope,
                             'Request id already belongs to different input')
                 return self.status(ident)
             sdd.require(not sdd.state_path(self.root, ident).exists(), 'Change identifier already exists outside this workflow')
             repository_only=not registration.needed(self.root) and (setup_codex or not (self.root/'.git').exists())
             bootstrap=registration.needed(self.root) or repository_only
+            if normalized_scope is not None:
+                sdd.require(registration.needed(self.root),
+                            'Discovery --scope applies only to initial unregistered project bootstrap')
             cfg = registration.configuration(self.root) if bootstrap else sdd.config(self.root)
             trust_report = self.verify_trust(None, None if bootstrap else cfg, require_ok=True) if not bootstrap else (
                 trust_baseline.verify(self.root, None, **self.trust_kwargs())
@@ -439,6 +444,8 @@ class Workflow:
                    'interaction': None, 'events': [], 'bootstrap':bootstrap,
                    'registration_base':cfg,'decisions':{},'question_rounds':0,'plan_failures':0,
                    'transport':self.transport}
+            if normalized_scope is not None:
+                job['discovery_scope'] = normalized_scope
             if trust_report.get('active'):
                 job['trust_mode'] = trust_report['mode']
                 job['trusted_baseline_sha256'] = trust_report['baseline_sha256']
@@ -447,13 +454,15 @@ class Workflow:
                 job['setup_codex'] = True
             if repository_only:
                 sdd.config(self.root)
-                self.publish_registration(job,registration.repository_package(self.root),self.snapshot())
+                self.publish_registration(job,registration.repository_package(self.root),self.snapshot(job))
             else:
                 self.save(job)
         return self.status(ident)
 
-    def snapshot(self):
-        if registration.needed(self.root) or not (self.root/'.git').exists():return registration.snapshot(self.root)
+    def snapshot(self, job=None):
+        if registration.needed(self.root) or not (self.root/'.git').exists():
+            scope = job.get('discovery_scope') if isinstance(job, dict) and job.get('bootstrap') else None
+            return registration.snapshot(self.root, scope=scope)
         return sdd.snapshot(self.root)
 
     def command(self, job, *command, allow_failure=False):
@@ -499,7 +508,7 @@ class Workflow:
     def invoke(self, job, role, context, schema):
         self.checked(job['id'])
         before = context['input_snapshot']
-        sdd.require(self.snapshot() == before, 'Project changed after worker inputs were read')
+        sdd.require(self.snapshot(job) == before, 'Project changed after worker inputs were read')
         cache=job.get('pending_worker')
         if cache:
             sdd.require(cache['role']==role and cache['context_sha256']==sdd.object_hash(context)
@@ -530,7 +539,7 @@ class Workflow:
             result_file = directory / 'returned.json'
             sdd.write_json(result_file, value)
         self.checked(job['id'])
-        sdd.require(self.snapshot() == before, 'Project changed while AI worker was running; inspect and replan')
+        sdd.require(self.snapshot(job) == before, 'Project changed while AI worker was running; inspect and replan')
         job.pop('in_flight', None)
         job['last_worker'] = {'role': role, 'snapshot': before, 'result_sha256': sdd.object_hash(value)}
         job['pending_worker']={'role':role,'context_sha256':sdd.object_hash(context),'schema_sha256':sdd.object_hash(schema),
@@ -560,7 +569,7 @@ class Workflow:
             sdd.require(refs, 'Cite the current specification before proposing implementation')
 
     def wait(self, job, phase, questions=None, expected_snapshot=None, **details):
-        snapshot = self.snapshot()
+        snapshot = self.snapshot(job)
         sdd.require(expected_snapshot is None or snapshot == expected_snapshot, 'Context changed before interaction')
         token = sdd.object_hash({'id': job['id'], 'phase': phase, 'policy': job['policy_hash'],
                                  'snapshot': snapshot, 'details': details, 'questions': questions})
@@ -573,7 +582,7 @@ class Workflow:
         sdd.require(job['phase'] == phase and job.get('interaction') and job['interaction']['token'] == token,
                     'Invalid or stale interaction token')
         sdd.require(isinstance(evidence, str) and evidence.strip(), 'Caller-supplied human decision evidence is required')
-        sdd.require(job['interaction']['snapshot'] == self.snapshot(),
+        sdd.require(job['interaction']['snapshot'] == self.snapshot(job),
                     'Project changed after interaction preview; start a refreshed request')
         if phase == 'awaiting_approval':
             core = sdd.read_json(sdd.state_path(self.root, ident))
@@ -622,7 +631,7 @@ class Workflow:
 
     def ask(self,job,items,expected_snapshot=None):
         sdd.require(items,'Decision request needs at least one question')
-        questions.record_questions(job,items,self.snapshot())
+        questions.record_questions(job,items,self.snapshot(job))
         if job.get('required_decision'):
             existing = list(job['required_decision'].get('question_ids') or [])
             for item in items:
@@ -640,7 +649,7 @@ class Workflow:
         value = self.invoke(job, 'plan', {**context, 'task': 'answer_resolution', 'received_answers': received},
                             workers.answer_resolution_schema(received))
         snapshot = job['last_worker']['snapshot']
-        sdd.require(self.snapshot() == snapshot, 'Project changed after answer assessment')
+        sdd.require(self.snapshot(job) == snapshot, 'Project changed after answer assessment')
         paths = {doc['path'] for doc in sdd.config(self.root)['documents']} if not job.get('bootstrap') else set()
 
         def verify_references(references):
@@ -654,14 +663,14 @@ class Workflow:
                 else:
                     sdd.require(ref['pointer'] == '', 'Non-JSON answer reference must cite the whole source')
 
-        sdd.require(self.snapshot() == snapshot, 'Project changed before recording answer assessment')
+        sdd.require(self.snapshot(job) == snapshot, 'Project changed before recording answer assessment')
         assessed = copy.deepcopy(job)
         follow_up = questions.apply_resolutions(assessed, value, verify_references)
         if follow_up:
             sdd.require(job['question_rounds'] < policy['limits']['max_question_rounds'],
                         'Question round budget exhausted; pending decisions retained, implementation remains blocked')
             assessed['question_rounds'] += 1
-        sdd.require(self.snapshot() == snapshot, 'Project changed while validating answer assessment')
+        sdd.require(self.snapshot(job) == snapshot, 'Project changed while validating answer assessment')
         assessed.pop('pending_worker', None)
         if questions.pending(assessed):
             self.wait(assessed, 'awaiting_decision', questions.active_questions(assessed), expected_snapshot=snapshot,
@@ -671,7 +680,7 @@ class Workflow:
 
     def stage_registration(self,job,value):
         sdd.require(not questions.pending(job),'Resolve all pending decisions before registration')
-        sdd.require(self.snapshot()==job['last_worker']['snapshot'] and
+        sdd.require(self.snapshot(job)==job['last_worker']['snapshot'] and
                     job['last_worker']['result_sha256']==sdd.object_hash(value),'Registration proposal source changed')
         if not job.get('bootstrap'):
             self.preflight(value.get('spec_check'))
@@ -709,6 +718,9 @@ class Workflow:
                  'registration':value['registration'],'design_review':value['design_review'],
                  'candidate_content_review':job.get('candidate_content_review'),
                  'requires_git_initialization':package['requires_git_initialization']}
+        if job.get('discovery_scope'):
+            preview['discovery_scope'] = job['discovery_scope']
+            preview['excluded_directories'] = registration.excluded_directories(self.root, job['discovery_scope'])
         if job.get('setup_codex'):
             path=codex_write_hook.HOOK_PATH
             target=sdd.safe(self.root,path)
@@ -782,8 +794,9 @@ class Workflow:
         sdd.require(isinstance(auth,dict) and auth['package_hash']==sdd.object_hash({k:v for k,v in package.items() if k!='installed'}),
                     'Exact registration authorization missing or changed')
         baseline=auth['source_inputs'];targets=set(package['targets'])
+        scope=job.get('discovery_scope') if job.get('bootstrap') else None
         def check_external(excluded=()):
-            current=registration.inputs(self.root)
+            current=registration.inputs(self.root, scope=scope)
             sdd.require({k:v for k,v in baseline.items() if k not in targets}==
                         {k:v for k,v in current.items() if k not in targets and k not in excluded},
                         'Project changed outside approved registration targets')
@@ -1083,8 +1096,9 @@ class Workflow:
                     sdd.require(hashlib.sha256(data).hexdigest()==job['interaction'][key+'_sha256'],
                                 'Registration candidate or preview changed')
                 package=json.loads(contents['package'].decode('utf-8'))
-                source_inputs=registration.inputs(self.root)
-                sdd.require(self.snapshot()==job['interaction']['snapshot'] and registration.inputs(self.root)==source_inputs,
+                scope=job.get('discovery_scope') if job.get('bootstrap') else None
+                source_inputs=registration.inputs(self.root, scope=scope)
+                sdd.require(self.snapshot(job)==job['interaction']['snapshot'] and registration.inputs(self.root, scope=scope)==source_inputs,
                             'Source context changed after registration preview')
                 sdd.require(all(source_inputs.get(name, {}).get('sha256') == digest
                                 for name, digest in package['originals'].items()),
@@ -1495,7 +1509,7 @@ class Workflow:
                                 workers.bootstrap_schema() if job.get('bootstrap') else workers.plan_schema(sdd.config(self.root)))
             job['staged_plan_result']={'value':value,'worker':job['last_worker'].copy()};self.save(job)
         try:
-            sdd.require(self.snapshot() == job['last_worker']['snapshot'], 'Plan source changed after worker return')
+            sdd.require(self.snapshot(job) == job['last_worker']['snapshot'], 'Plan source changed after worker return')
             if locked:
                 status = value.get('status')
                 if status != 'needs_decision':
@@ -1608,7 +1622,7 @@ def handle_event(engine, event):
         policy = rules.load(registration.configuration(engine.root))
         if not policy['enabled'] and event.get('initialize') is not True:
             return {'next_action': 'workflow_disabled', 'completed': False}
-        engine.start(event['id'], event['request'], event['evidence'])
+        engine.start(event['id'], event['request'], event['evidence'], scope=event.get('scope'))
     elif kind == 'workflow-status':
         return engine.status(event['id'])
     elif kind == 'workflow-answer':
@@ -1646,6 +1660,7 @@ def main():
         if name == 'start':
             command.add_argument('--request-file', required=True); command.add_argument('--evidence', required=True)
             command.add_argument('--setup-codex', action='store_true')
+            command.add_argument('--scope', action='append', default=[])
         if name in ('answer', 'approve', 'confirm'):
             command.add_argument('--token', required=True); command.add_argument('--evidence', required=True)
         if name == 'answer':
@@ -1672,7 +1687,7 @@ def main():
         if args.command == 'handle': result = handle_event(engine, json.load(sys.stdin))
         elif args.command == 'start':
             engine.start(args.id, sdd.safe(engine.root, args.request_file).read_text(encoding='utf-8'),
-                         args.evidence, setup_codex=args.setup_codex)
+                         args.evidence, setup_codex=args.setup_codex, scope=args.scope or None)
             result = engine.advance(args.id)
         elif args.command in ('advance', 'status'): result = getattr(engine, args.command)(args.id)
         elif args.command == 'answer':

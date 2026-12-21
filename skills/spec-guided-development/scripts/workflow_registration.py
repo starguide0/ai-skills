@@ -1,5 +1,6 @@
 """Staged canonical-owner registration; no application edits or check execution."""
 import copy
+import fnmatch
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,143 @@ import spec_ir
 import workflow_questions
 from spec_runtime import require
 
+EXCLUDED_DIRS = frozenset({'.git', 'node_modules', '.venv', 'venv', '__pycache__'})
+SOURCE_EXTENSIONS = frozenset({
+    '.py', '.js', '.ts', '.tsx', '.jsx', '.json', '.md', '.yaml', '.yml',
+    '.toml', '.sql', '.rs', '.go', '.java', '.cs', '.html', '.css',
+})
+CONTROL_SCOPED_FILES = frozenset({'.sdd/config.json', '.sdd/freshness.json', '.codex/hooks.json'})
+
+
+def normalize_scope(scope):
+    if scope is None:
+        return None
+    require(isinstance(scope, (list, tuple)), 'Bootstrap scope must be a list of project-relative patterns')
+    if not scope:
+        return None
+    normalized = []
+    for raw in scope:
+        require(isinstance(raw, str) and bool(raw.strip()), 'Bootstrap scope entry must be a nonempty string')
+        cleaned = raw.strip().replace('\\', '/')
+        while cleaned.startswith('./'):
+            cleaned = cleaned[2:]
+        cleaned = cleaned.rstrip('/')
+        sdd.relative(cleaned)
+        parts = Path(cleaned).parts
+        require(not any(p.startswith('.') for p in parts),
+                'Bootstrap scope cannot target hidden or control directories: ' + raw)
+        normalized.append(cleaned)
+    return sorted(set(normalized))
+
+
+def _matches_scope(rel_path, patterns):
+    for pat in patterns:
+        if rel_path == pat or rel_path.startswith(pat + '/') or fnmatch.fnmatchcase(rel_path, pat):
+            return True
+    return False
+
+
+def _dir_may_match(rel_dir, patterns):
+    if rel_dir in ('.sdd', '.codex'):
+        return True
+    for pat in patterns:
+        parts = pat.split('/')
+        lit_parts = []
+        for part in parts:
+            if any(ch in part for ch in '*?['):
+                break
+            lit_parts.append(part)
+        if not lit_parts:
+            return True
+        lit = '/'.join(lit_parts)
+        if rel_dir == lit or rel_dir.startswith(lit + '/') or lit.startswith(rel_dir + '/'):
+            return True
+        if fnmatch.fnmatchcase(rel_dir, pat):
+            return True
+    return False
+
+
+def directory_summary(root, max_entries=30):
+    """Return lightweight directory counts and source-char sizes for autonomous LLM scoping."""
+    root = Path(root).resolve()
+    buckets = {}
+    total_files = 0
+    total_chars = 0
+    symlinks = 0
+    top_has_subdirs = set()
+    for parent, dirs, _ in os.walk(root, followlinks=False):
+        rel_parent = Path(parent).relative_to(root)
+        dirs[:] = [d for d in sorted(dirs) if d not in EXCLUDED_DIRS
+                   and not (Path(parent) == root / '.sdd' and d in ('runtime', 'changes'))]
+        if len(rel_parent.parts) == 1 and dirs:
+            top_has_subdirs.add(rel_parent.parts[0])
+    for parent, dirs, files in os.walk(root, followlinks=False):
+        dirs[:] = [d for d in sorted(dirs) if d not in EXCLUDED_DIRS
+                   and not (Path(parent) == root / '.sdd' and d in ('runtime', 'changes'))]
+        for d in list(dirs):
+            if (Path(parent) / d).is_symlink():
+                symlinks += 1
+                dirs.remove(d)
+        for name in sorted(files):
+            path = Path(parent) / name
+            if path.is_symlink():
+                symlinks += 1
+                continue
+            rel = path.relative_to(root).as_posix()
+            parts = Path(rel).parts
+            if len(parts) == 1:
+                bucket = '.'
+            elif parts[0] in top_has_subdirs and len(parts) >= 3:
+                bucket = parts[0] + '/' + parts[1]
+            else:
+                bucket = parts[0]
+            chars = 0
+            if not path.name.startswith('.env') and path.suffix.lower() in SOURCE_EXTENSIONS:
+                try:
+                    raw_size = path.stat().st_size
+                    chars = raw_size if raw_size > 2_000_000 else len(path.read_text(encoding='utf-8'))
+                except (OSError, UnicodeError):
+                    chars = 0
+            count, prev_chars = buckets.get(bucket, (0, 0))
+            buckets[bucket] = (count + 1, prev_chars + chars)
+            total_files += 1
+            total_chars += chars
+    ranked = sorted(buckets.items(), key=lambda item: (-item[1][1], -item[1][0], item[0]))
+    return {
+        'total_files': total_files,
+        'total_source_chars': total_chars,
+        'symlinks_skipped': symlinks,
+        'directories': [
+            {'path': bucket, 'files': count, 'source_chars': chars}
+            for bucket, (count, chars) in ranked[:max_entries]
+        ],
+    }
+
+
+def excluded_directories(root, scope):
+    """List non-hidden directories left outside an active bootstrap scope for preview transparency."""
+    patterns = normalize_scope(scope)
+    if not patterns:
+        return []
+    root = Path(root).resolve()
+    excluded = []
+    for child in sorted(root.iterdir(), key=lambda p: p.name):
+        if not child.is_dir() or child.is_symlink() or child.name in EXCLUDED_DIRS or child.name.startswith('.'):
+            continue
+        rel = child.name
+        if _matches_scope(rel, patterns):
+            continue
+        if _dir_may_match(rel, patterns):
+            for sub in sorted(child.iterdir(), key=lambda p: p.name):
+                if not sub.is_dir() or sub.is_symlink() or sub.name in EXCLUDED_DIRS or sub.name.startswith('.'):
+                    continue
+                sub_rel = rel + '/' + sub.name
+                if not _matches_scope(sub_rel, patterns) and not _dir_may_match(sub_rel, patterns):
+                    excluded.append(sub_rel)
+        else:
+            excluded.append(rel)
+    return excluded
+
 
 def configuration(root):
     path=sdd.safe(root,sdd.CONFIG)
@@ -23,22 +161,43 @@ def needed(root):
     return not configuration(root).get('documents')
 
 
-def inputs(root):
+def inputs(root, scope=None):
     """Bootstrap observation without assuming a Git repository or approved config."""
     root=Path(root).resolve(); result={}
-    excluded={'.git','node_modules','.venv','venv','__pycache__'}
+    patterns=normalize_scope(scope)
+    matched_non_control=0
     for parent,dirs,files in os.walk(root,followlinks=False):
-        dirs[:]=[d for d in dirs if d not in excluded and not (Path(parent)==root/'.sdd' and d in ('runtime','changes'))]
-        for entry in [*(Path(parent)/d for d in dirs),*(Path(parent)/f for f in files)]:
-            require(not entry.is_symlink(),'Bootstrap symlink inputs need separate inspection')
-        for name in files:
+        rel_parent=Path(parent).relative_to(root)
+        next_dirs=[]
+        for d in sorted(dirs):
+            if d in EXCLUDED_DIRS or (Path(parent)==root/'.sdd' and d in ('runtime','changes')):
+                continue
+            rel_dir=(rel_parent/d).as_posix() if rel_parent.parts else d
+            if patterns is not None and not _dir_may_match(rel_dir, patterns):
+                continue
+            require(not (Path(parent)/d).is_symlink(),'Bootstrap symlink inputs need separate inspection')
+            next_dirs.append(d)
+        dirs[:]=next_dirs
+        for name in sorted(files):
             path=Path(parent)/name;relative=path.relative_to(root).as_posix()
+            if patterns is not None:
+                in_scope=_matches_scope(relative, patterns)
+                if not in_scope and relative not in CONTROL_SCOPED_FILES:
+                    continue
+                if in_scope:
+                    matched_non_control+=1
+            require(not path.is_symlink(),'Bootstrap symlink inputs need separate inspection')
             result[relative]={'sha256':sdd.digest(path),'mode':path.stat().st_mode}
-            require(len(result)<=10000,'Bootstrap discovery exceeds 10000 files; select a bounded project root')
+            if len(result)>10000:
+                raise ValueError('Bootstrap discovery exceeds 10000 files; select a narrower domain with --scope. '
+                                 + json.dumps({'scope': patterns, 'directory_summary': directory_summary(root)}, ensure_ascii=True))
+    if patterns is not None and matched_non_control==0:
+        raise ValueError('Bootstrap scope matched no files; inspect directory_summary and adjust --scope. '
+                         + json.dumps({'scope': patterns, 'directory_summary': directory_summary(root)}, ensure_ascii=True))
     return result
 
 
-def snapshot(root):return sdd.object_hash(inputs(root))
+def snapshot(root, scope=None):return sdd.object_hash(inputs(root, scope=scope))
 
 
 def repository_package(root):
@@ -57,24 +216,31 @@ def repository_package(root):
 
 
 def packet(root,job,source_limit):
-    before=inputs(root); sources={};size=0
+    scope=normalize_scope(job.get('discovery_scope'))
+    before=inputs(root, scope=scope); sources={};size=0
     reviewer_only={name for check in configuration(root)['checks'] for name in check.get('evidence_files',[])}
     for name,item in before.items():
         if name in reviewer_only:continue
         path=sdd.safe(root,name)
-        if path.name.startswith('.env') or path.suffix.lower() not in {
-                '.py','.js','.ts','.tsx','.jsx','.json','.md','.yaml','.yml','.toml','.sql','.rs','.go','.java','.cs','.html','.css'}:
+        if path.name.startswith('.env') or path.suffix.lower() not in SOURCE_EXTENSIONS:
             continue
         try: body=path.read_text(encoding='utf-8')
         except UnicodeError:continue
         size+=len(body)
-        require(size<=source_limit,'Bootstrap source bundle exceeds configured limit; narrow the project scope')
+        if size>source_limit:
+            raise ValueError('Bootstrap source bundle exceeds configured limit (' + str(source_limit)
+                             + ' chars); select a narrower domain with --scope. '
+                             + json.dumps({'scope': scope, 'directory_summary': directory_summary(root)}, ensure_ascii=True))
         require(sdd.digest(path)==item['sha256'],'Source changed during initial discovery')
         sources[name]={'sha256':item['sha256'],'content':body,'evidence_kind':'observed-not-approved'}
-    require(inputs(root)==before,'Project changed during initial discovery')
-    return {'entry_mode':'initial','input_snapshot':sdd.object_hash(before),'request':job['request'],
+    require(inputs(root, scope=scope)==before,'Project changed during initial discovery')
+    result={'entry_mode':'initial','input_snapshot':sdd.object_hash(before),'request':job['request'],
             'answers':job['answers'],'decisions':job.get('decisions',{}),'source_inputs':sources,
             'registration':configuration(root),'feedback':job.get('plan_feedback')}
+    if scope is not None:
+        result['discovery_scope']=scope
+        result['excluded_directories']=excluded_directories(root, scope)
+    return result
 
 
 def _target(root,name):

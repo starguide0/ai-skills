@@ -142,13 +142,10 @@
     },
     {
       "id": "optional-tools",
-      "when": "using graph search or installing a dependency",
-      "requirement": "Check whether a compatible tool is installed. Before installation or version change disclose package, destination, purpose and download, then obtain explicit consent. Reuse applicable consent. Graph relationships are navigation and require fresh original evidence.",
-      "enforcement": "mixed",
-      "mechanisms": [
-        "scripts/setup_graphify.py",
-        "scripts/freshness.py"
-      ]
+      "when": "installing a runtime dependency",
+      "requirement": "Check whether a compatible environment is already installed. Before installation or version change disclose package, destination, purpose and download, then obtain explicit consent. Reuse applicable consent.",
+      "enforcement": "agent",
+      "mechanisms": []
     },
     {
       "id": "retirement",

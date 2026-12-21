@@ -144,23 +144,6 @@ def run(args):
                 'reread_required': not record or not receipt or record['hash'] != receipt['hash'],
                 'editing': editors(root), 'blocking': False,
                 'limit': 'Published revision only; audit detects unpublished disk edits'}
-    if args.command == 'graph-record':
-        record = publication(root)
-        require(record and record['hash'] == args.hash, 'Specification publication changed during indexing')
-        require(scan(root)['hash'] == args.hash, 'Unpublished specification changes; audit and rebuild index')
-        graph = safe(root, args.graph)
-        require(graph.is_file(), 'Missing graph output')
-        write_json(safe(root, STATE + '/graph.json'), {'spec_hash': args.hash, 'path': args.graph,
-                   'graph_hash': hashlib.sha256(graph.read_bytes()).hexdigest(), 'recorded_at': now()})
-        return {'recorded': True}
-    if args.command == 'graph-status':
-        record, graph = publication(root), optional(safe(root, STATE + '/graph.json'))
-        current = False
-        if record and graph:
-            path = safe(root, graph['path'])
-            current = record['hash'] == graph['spec_hash'] and path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == graph['graph_hash']
-        return {'current_for_published_spec': current, 'editing': editors(root),
-                'limit': 'Does not prove graph coverage or detect unpublished edits; audit before indexing'}
     raise ValueError('Unknown command')
 
 
@@ -168,16 +151,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, required=True)
     sub = parser.add_subparsers(dest='command', required=True)
-    for cmd in ('publish', 'audit', 'graph-status'):
+    for cmd in ('publish', 'audit'):
         sub.add_parser(cmd)
     for cmd in ('begin', 'end', 'check', 'ack'):
         child = sub.add_parser(cmd)
         child.add_argument('--session', required=True)
         if cmd == 'ack':
             child.add_argument('--hash', required=True)
-    child = sub.add_parser('graph-record')
-    child.add_argument('--hash', required=True)
-    child.add_argument('--graph', required=True)
     try:
         print(json.dumps(run(parser.parse_args()), ensure_ascii=True, indent=2))
     except (ValueError, OSError, KeyError, TypeError) as exc:

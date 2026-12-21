@@ -53,7 +53,7 @@ Publication requires two equal scans, but is not a transactional snapshot of all
 6. Associate completion events with an explicit change. Do not interpret questions/progress reports as completion or create approval/review records automatically.
 7. Verify the host's supported events, output injection, and time limits through integration tests. Passing CLI tests does not establish automatic activation in an app.
 
-Databases, external services, and environment state are outside the specification hash. Verify migrations through project-specific evidence. These hooks do not automatically rebuild graphs or install packages. Ordinary freshness events do not execute tests.
+Databases, external services, and environment state are outside the specification hash. Verify migrations through project-specific evidence. These hooks do not automatically install packages. Ordinary freshness events do not execute tests.
 
 ## Explicit batch dispatch
 
