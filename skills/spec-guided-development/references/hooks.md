@@ -1,6 +1,6 @@
 # Operational event runner
 
-`scripts/hooks.py` accepts host events, scans the specification files, and returns structured JSON. Python computes, publishes, and compares hashes. An adapter must invoke this runner and deliver its output to the active agent context. For approval-bound Codex editing protection (backed by `scripts/write_guard.py` with active trust-context propagation and fail-closed manifest checks), use [Codex project setup](workflow.md#codex-project-setup).
+`scripts/hooks.py` accepts host events, scans the specification files, and returns structured JSON. Python computes, publishes, and compares hashes. An adapter must invoke this runner and deliver its output to the active agent context. For approval-bound direct-edit protection backed by `scripts/write_guard.py` (with active trust-context propagation and fail-closed manifest checks), use the host write-hook adapters below or [Codex project setup](workflow.md#codex-project-setup).
 
 ## Development-request entry before coding
 
@@ -70,3 +70,24 @@ The adapter requires an existing prepared/approved change, configured freshness 
 The dispatcher embeds hash-checked UTF-8 originals for mandatory inputs in the review prompt, so a read-only child can inspect them even when its shell read tools are unavailable. It rejects changed inputs, undecodable files and batches above 200,000 source characters rather than silently truncating them. Additional dependencies still require accessible original evidence; missing context must produce an inconclusive result. The host's authentication access is separate from the child's read-only project permissions. An unsuccessful login check in a restricted Windows context does not establish that the normal CLI is signed out.
 
 This command does not call `complete` or write application files. A native host adapter must invoke it only for an explicit batch signal, route its JSON back to the implementing agent, and enforce the applicable completion condition. Merely printing JSON or observing Stop is not a batch-dispatch implementation. Current Codex hook documentation distinguishes synchronous command handlers from unsupported agent handlers and describes Stop blocking as a continuation, not rollback: https://learn.chatgpt.com/docs/hooks . Verify actual host delivery before enabling an integration.
+
+## Host direct-edit guard adapters
+
+Four thin host adapters share the unified 5-class path classifier (`scripts/write_guard.py`) and common CLI/boundary logic (`scripts/host_write_hook.py` for Antigravity, Claude Code, and Gemini CLI):
+
+| Host | Config file | Event | Tool matcher | Script | Deny output |
+|---|---|---|---|---|---|
+| Codex | `.codex/hooks.json` | `PreToolUse` | `^apply_patch$` | `scripts/codex_write_hook.py` | `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"..."}}` |
+| Antigravity / IntelliJ Air | `.agents/hooks.json` | `PreToolUse` | `write_file\|edit_file\|write_to_file\|replace_file_content\|multi_replace_file_content` | `scripts/antigravity_write_hook.py` | `{"decision":"deny","reason":"..."}` |
+| Claude Code | `.claude/settings.json` | `PreToolUse` | `Edit\|Write\|MultiEdit\|NotebookEdit` | `scripts/claude_write_hook.py` | `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"..."}}` |
+| Gemini CLI | `.gemini/settings.json` | `BeforeTool` | `write_file\|replace` | `scripts/gemini_write_hook.py` | `{"decision":"deny","reason":"..."}` |
+
+All four adapters accept identical CLI flags:
+
+```text
+python -B <skill>/scripts/<host>_write_hook.py --root <project> [--trust-mode ...] [--trust-manifest ...] [--baselines-dir ...] [--project-id ...]
+```
+
+- **Fail-closed contract:** On malformed stdin, missing target paths, or missing/corrupt/foreign trust manifests, every adapter prints a valid host-specific deny JSON object on `stdout` and exits `0` (preventing hosts whose user/workspace hooks fail open on parse errors from silently permitting edits).
+- **Multi-workspace safety:** Absolute paths outside the managed project root (such as another workspace or artifact directory) are allowed unless they resolve inside the managed root via symlink; relative paths escaping from inside the managed root (`../...`) are blocked.
+- **Boundary:** These adapters guard direct AI file-edit tool calls. AI shell-command writes and manual edits in external editors require separate shell approval rules or CI checks.

@@ -117,6 +117,42 @@ python -m venv .venv
 
 이 설정은 저장소 코드 변경에 이관 검사와 사용자 확인을 추가합니다. 명세 변경 승인이나 리뷰를 해제하는 설정은 제공하지 않습니다. `rules`는 프로젝트의 전체 추가 조건 목록이며, 기본 위험도 조건을 유지하려면 함께 기재합니다. 설정·검사 명령·등록 관계·실행 코드가 진행 중에 바뀌면 기존 요청이 새 정책을 자동 적용하지 않으며, 새 요청에서 적용합니다.
 
+### 특정 핵심 폴더만 지정해 점진 도입하기
+
+저장소 전체를 한 번에 SDD로 묶을 필요는 없습니다. **Git 프로젝트 루트에 `.sdd/config.json` 1개만 두고**, `documents[].code`와 `documents[].tests`에 핵심 비즈니스 로직 폴더 패턴만 지정하면 그 폴더만 SDD 관리 대상이 됩니다. 폴더마다 별도 `.sdd/` 설정을 중첩해 둘 필요는 없습니다.
+
+```json
+{
+  "version": 1,
+  "documents": [
+    {
+      "id": "billing",
+      "path": "specs/billing.json",
+      "kind": "behavior",
+      "depends_on": [],
+      "code": ["src/billing/*"],
+      "tests": ["tests/billing/*"],
+      "structured": {
+        "markdown": "docs/billing.md",
+        "python": "src/billing/policy_generated.py",
+        "cases": "tests/billing/cases.json",
+        "adapter": "src/billing/adapter.py"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "name": "billing-unit",
+      "argv": ["python", "-B", "-m", "unittest", "discover", "-s", "tests/billing"]
+    }
+  ]
+}
+```
+
+- **관리 대상 (`managed_code` 등):** `specs/billing.json`, `docs/billing.md`, `src/billing/*`, `tests/billing/*`(앞으로 새로 추가될 파일 포함)는 직접편집 훅이 차단하고 SDD 승인·검증 파이프라인을 거칩니다.
+- **관리 범위 밖 (`unmanaged`):** `src/ui/*`, `scripts/dev/*`, 일반 문서 등 등록하지 않은 폴더는 기존 바이브코딩 방식으로 자유롭게 직접 편집할 수 있습니다.
+- 이후 보호가 필요한 도메인이 늘어나면 같은 `.sdd/config.json`의 `documents` 배열에 도메인 문서와 폴더 패턴만 추가해 점진적으로 확장합니다.
+
 ### Codex에서 프로젝트에 SDD 설정하기
 
 1. 대상 프로젝트를 Codex에서 열고 **“이 프로젝트에 SDD를 설정해줘”**라고 요청합니다.
@@ -125,17 +161,88 @@ python -m venv .venv
 
 ```mermaid
 flowchart TD
-    A["Codex 작업"] --> B{"apply_patch로 편집하는가?"}
+    A["호스트 AI 작업"] --> B{"파일 편집 도구 호출인가?"}
     B -- "단순 질문·읽기" --> C["평소대로 진행"]
-    B -- "편집" --> D["쓰기 전 훅이 대상 경로 확인"]
-    D -- "관리 범위 밖" --> E["직접 편집 진행"]
+    B -- "편집" --> D["호스트 쓰기 전 훅 → write_guard.py 판별"]
+    D -- "관리 범위 밖 (unmanaged)" --> E["직접 편집 진행"]
     D -- "관리 범위 안 · 새 파일 포함" --> F["직접 편집 차단 · SDD 실행 안내"]
     F --> G["SDD가 명세와 수정 범위를 검토"]
     G --> H["필요한 승인 후 Python이 변경 반영"]
     H --> I["등록 검사와 별도 검토를 거쳐 완료"]
 ```
 
-훅은 `.sdd/config.json`의 관리 경로와 패치의 대상 경로를 비교합니다. 이후 생성되는 파일도 승인된 경로 패턴에 해당하면 첫 직접 편집부터 차단합니다. 적용 범위는 로컬 Codex의 `apply_patch`입니다. 셸 명령과 외부 편집기의 쓰기에는 별도의 제어가 필요합니다.
+### 호스트별 직접편집 차단 훅 연결
+
+모든 호스트 어댑터는 단일 경로 분류 엔진인 `scripts/write_guard.py`를 공유하며, 각 호스트의 도구 이름과 입출력 JSON 규격만 얇게 변환합니다. 외부 신뢰 기준선(`--trust-mode`, `--trust-manifest`, `--baselines-dir`, `--project-id`)을 함께 넘기면 기준선 누락·손상 시 fail-closed로 차단합니다.
+
+| 호스트 | 프로젝트 설정 파일 | 이벤트 | 대상 도구 매처 | 어댑터 스크립트 |
+|---|---|---|---|---|
+| **Codex** | `.codex/hooks.json` | `PreToolUse` | `^apply_patch$` | `scripts/codex_write_hook.py` |
+| **Antigravity / IntelliJ Air** | `.agents/hooks.json` | `PreToolUse` | `write_file\|edit_file\|write_to_file\|replace_file_content\|multi_replace_file_content` | `scripts/antigravity_write_hook.py` |
+| **Claude Code** | `.claude/settings.json` | `PreToolUse` | `Edit\|Write\|MultiEdit\|NotebookEdit` | `scripts/claude_write_hook.py` |
+| **Gemini CLI** | `.gemini/settings.json` | `BeforeTool` | `write_file\|replace` | `scripts/gemini_write_hook.py` |
+
+- **Antigravity / IntelliJ Air (`.agents/hooks.json`):**
+
+```json
+{
+  "sdd-write-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B \"<skill>/scripts/antigravity_write_hook.py\" --root \"<project>\""
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- **Claude Code (`.claude/settings.json`):**
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B \"<skill>/scripts/claude_write_hook.py\" --root \"<project>\""
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- **Gemini CLI (`.gemini/settings.json`):**
+
+```json
+{
+  "hooks": {
+    "BeforeTool": [
+      {
+        "matcher": "write_file|replace",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B \"<skill>/scripts/gemini_write_hook.py\" --root \"<project>\""
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+훅은 `.sdd/config.json`의 관리 경로와 파일 편집 도구의 대상 경로를 비교합니다. 이후 생성되는 파일도 승인된 경로 패턴에 해당하면 첫 직접 편집부터 차단합니다. 적용 범위는 각 호스트의 AI 파일 편집 도구 호출이며, AI 셸 도구를 통한 파일 덮어쓰기나 외부 편집기 수동 수정에는 별도의 셸 승인 정책이나 CI 게이트가 필요합니다.
 
 ### 호스트 이벤트 연결
 

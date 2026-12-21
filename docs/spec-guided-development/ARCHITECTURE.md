@@ -126,11 +126,18 @@ SDD는 **"AI가 스스로 정책을 정하고, 자기 코드를 고치고, 시�
 
 ---
 
-## 3. 5단계 통합 쓰기 가드 (`write_guard.py`) 및 직접편집 차단 (`codex_write_hook.py`)
+## 3. 5단계 통합 쓰기 가드 (`write_guard.py`) 및 호스트별 직접편집 차단 훅
 
-경로 분류가 모듈마다 다르면 우회 구멍이 생긴다. `scripts/write_guard.py`는 직접편집 훅, 계획, 구현, 수리 **4개 진입점 전체가 공유하는 단일 분류 엔진**이다.
+경로 분류가 모듈마다 다르면 우회 구멍이 생긴다. `scripts/write_guard.py`는 호스트별 직접편집 훅(Codex·Antigravity/IntelliJ Air·Claude Code·Gemini CLI), 계획, 구현, 수리 **4개 진입점 전체가 공유하는 단일 분류 엔진**이다.
 
 ```text
+  Host Pre-Edit Hooks (4 thin adapters sharing write_guard.py)
+  |-- Codex                    : codex_write_hook.py       (.codex/hooks.json, PreToolUse / apply_patch)
+  |-- Antigravity/IntelliJ Air : antigravity_write_hook.py (.agents/hooks.json, PreToolUse / write_file|edit_file|...)
+  |-- Claude Code              : claude_write_hook.py      (.claude/settings.json, PreToolUse / Edit|Write|MultiEdit|NotebookEdit)
+  `-- Gemini CLI               : gemini_write_hook.py      (.gemini/settings.json, BeforeTool / write_file|replace)
+       |
+       v
   Raw Path (e.g. "src/../tests/cases.json", "SRC/ADAPTER.PY", "Move to: src/x.py")
        |
        v
@@ -148,7 +155,7 @@ SDD는 **"AI가 스스로 정책을 정하고, 자기 코드를 고치고, 시�
       5) 그 외 -------------------------------------------> unmanaged
 ```
 
-| 경로 분류 | Codex 직접 `apply_patch` 훅 | 계획·구현·수리 쓰기 | A3 `verification_candidates` |
+| 경로 분류 | 호스트 직접편집 차단 훅 (4종) | 계획·구현·수리 쓰기 | A3 `verification_candidates` |
 |---|---|---|---|
 | `canonical_or_control` (정본·생성물·`.sdd/*`·`AGENTS.md`) | **차단** | **차단** | **차단** |
 | `verification_protected` (`cases`/`adapter`/`evidence_files`/manifest) | **차단** | **차단** | **허용 (A3 3중 관문)** |
@@ -156,8 +163,8 @@ SDD는 **"AI가 스스로 정책을 정하고, 자기 코드를 고치고, 시�
 | `managed_code` (일반 등록 코드·테스트) | **차단** | **승인 범위 내 허용** | **차단** |
 | `unmanaged` (미관리 로컬 메모 등) | 허용*(단, manifest 오류 시 fail-closed 차단)* | **차단** | **차단** |
 
-- **신뢰 문맥 전파:** `--setup-codex`로 `.codex/hooks.json`을 등록할 때 `--trust-mode`, `--trust-manifest`, `--baselines-dir`, `--project-id` 인자가 훅 실행 명령에 함께 전파된다. 필수 manifest가 누락·손상·타 프로젝트 불일치 상태면 `unmanaged` 파일까지 모두 차단(fail-closed)한다.
-- **로컬 훅의 명시적 경계:** `codex_write_hook.py`는 Codex의 `PreToolUse / apply_patch`만 제어한다. 셸 리다이렉션, 외부 IDE 편집, 타 호스트 직접 쓰기는 로컬 훅 범위 밖이며 별도 호스트 어댑터 또는 CI 게이트에서 강제해야 한다.
+- **신뢰 문맥 전파 & Fail-Closed:** 4개 어댑터 모두 동일한 CLI 인자(`--root`, `--trust-mode`, `--trust-manifest`, `--baselines-dir`, `--project-id`)를 지원한다. 필수 manifest가 누락·손상·타 프로젝트 불일치 상태이거나 stdin JSON·경로 파싱에 실패하면, 각 호스트가 요구하는 유효한 차단 JSON을 출력하고 exit 0으로 종료해 fail-open을 방지한다.
+- **로컬 훅의 명시적 경계:** 각 호스트 어댑터는 해당 호스트의 AI 파일 편집 도구 호출을 제어한다. AI 셸 도구의 리다이렉션이나 외부 IDE 수동 편집은 로컬 파일편집 훅 범위 밖이며 별도 셸 승인 정책 또는 CI 게이트에서 강제해야 한다.
 
 ---
 
