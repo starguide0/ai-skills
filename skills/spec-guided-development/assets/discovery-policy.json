@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "sdd-discovery-policy",
+  "requirements": [
+    "Inspect the request and available canonical sources, code and evidence before asking. Existing behavior is an observation, not approved policy.",
+    "Ask only consequential unsettled decisions within the requested scope. Do not question known facts, settled approvals or unrelated future possibilities.",
+    "Use stable decision IDs and explicit options with distinct outcomes. Ask up to three independent decisions per round; dependent questions wait for their prerequisites. Offer custom answers and explicit deferral. A recommendation is not an answer.",
+    "Resolve business terms, absence meaning, exceptional states and affected consumers when these change outcomes. Preserve accepted meanings and their actual reasons in the structured canonical owner, not the conversation transcript.",
+    "Finish discovery when scoped implementation-changing decisions are resolved and the candidate has concrete acceptance and preserved-behavior criteria. Do not claim completeness merely because a question list is empty.",
+    "Before presenting a specification candidate, review purpose, affected data flows, edge cases, compatibility and verification appropriate to the change. Reuse existing contracts and keep unrelated product expansion out of scope.",
+    "Draft only the owners with independently maintained information. Do not generate every planning, design, schema or test-guide category by default. Reuse existing owners and references.",
+    "Python owns phase transitions, writes, prerequisites, pending-decision gates, exact approval and version checks. AI owns semantic assessment and proposed questions. Discovery cannot authorize implementation or silently supply user policy."
+  ],
+  "sources": [
+    {"url":"https://github.com/mattpocock/skills/blob/main/skills/productivity/grilling/SKILL.md","adopted":"Decision prerequisites, progressive questions, facts versus user decisions","adapted":"At most three questions per batch; balanced explicit answers instead of yes-to-recommendation"},
+    {"url":"https://github.com/mattpocock/skills/blob/main/skills/engineering/domain-modeling/SKILL.md","adopted":"Term boundaries, concrete scenarios, decision reasons","adapted":"Existing structured canonical knowledge instead of separate glossary/ADR files"},
+    {"url":"https://github.com/garrytan/gstack/blob/main/office-hours/SKILL.md.tmpl","adopted":"Clarify the actual problem before choosing the solution","adapted":"Only unresolved purpose; no mandatory startup questionnaire or scope expansion"},
+    {"url":"https://github.com/garrytan/gstack/blob/main/plan-eng-review/sections/review-sections.md.tmpl","adopted":"Data flow, edge cases, impact, verification and reuse of exact approvals","adapted":"Proportional review within the Python lifecycle, without an additional report/approval system"}
+  ]
+}

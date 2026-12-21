@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "id": "node-reservations",
+  "spec_paths": ["spec.md"],
+  "implementation_patterns": ["reservations.mjs"],
+  "max_retries": 1,
+  "stages": [
+    {"id": "reserve", "request": "Build a Node.js ES module reservations.mjs. Export reserve(seats, seat), where seats is an array of reserved seat strings and seat is a nonempty string. Return a new array with seat appended, without mutating the input. If the exact seat is already reserved, return a new copy containing the same seats. Keep the contract in spec.md."},
+    {"id": "release", "request": "Extend reservations.mjs to export release(seats, seat). Return a new array removing the exact seat if present, without mutating the input. If absent, return a new copy containing the same seats. Preserve reserve and document release in spec.md."}
+  ]
+}

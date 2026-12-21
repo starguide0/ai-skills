@@ -6,9 +6,10 @@ import subprocess
 import sys
 
 import freshness as f
+import process_runner
 
 EVENTS = ('start', 'resume', 'request', 'before-code', 'spec-begin',
-          'files-changed', 'spec-end', 'completion')
+          'files-changed', 'spec-end', 'implementation-ready', 'completion')
 
 
 def run(args):
@@ -27,10 +28,30 @@ def run(args):
     result = {'version': 1, 'status': 'ok', 'event': args.event,
               'project': str(root), 'session': args.session, 'blocking': False,
               'publication': publication, 'freshness': current, 'refresh_required': refresh}
+    if args.event == 'implementation-ready':
+        if not args.change or not getattr(args, 'run_checks', False):
+            raise ValueError('implementation-ready requires --change and --run-checks')
+        if refresh or current['missing_roots']:
+            result['pipeline'] = {'next_action': 'refresh_specifications', 'ready': False}
+            return result
+        command = [sys.executable, str(Path(__file__).with_name('sdd.py')),
+                   '--root', str(root)]
+        verification = process_runner.run(command + ['verify', '--change', args.change, '--run'],
+                                      capture_output=True, text=True)
+        details = json.loads(verification.stdout)
+        if verification.returncode:
+            result['pipeline'] = {'next_action': 'revise_or_clarify', 'ready': False, 'verification': details}
+            return result
+        review = process_runner.run(command + ['request-review', '--change', args.change],
+                                capture_output=True, text=True, timeout=30)
+        if review.returncode:
+            raise ValueError('Review preparation failed: ' + review.stdout.strip())
+        result['pipeline'] = {**json.loads(review.stdout), 'ready': False,
+                              'dispatch_performed': False}
     if args.event == 'completion':
         completion = {'status': 'not_assessed', 'ready': False}
         if args.change:
-            process = subprocess.run([sys.executable, str(Path(__file__).with_name('sdd.py')),
+            process = process_runner.run([sys.executable, str(Path(__file__).with_name('sdd.py')),
                                       '--root', str(root), 'status', '--change', args.change],
                                      capture_output=True, text=True, timeout=30)
             if process.returncode:
@@ -50,12 +71,14 @@ def main():
     parser.add_argument('--session', required=True)
     parser.add_argument('--event', choices=EVENTS, required=True)
     parser.add_argument('--change')
+    parser.add_argument('--run-checks', action='store_true', help='Execute approved checks at an implementation batch boundary')
     args = parser.parse_args()
     try:
         result = run(args)
     except (ValueError, OSError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
         print(json.dumps({'version': 1, 'status': 'error', 'event': args.event,
-                          'blocking': False, 'refresh_required': True, 'error': str(exc)}, ensure_ascii=True))
+                          'blocking': False, 'refresh_required': True, 'error': str(exc),
+                          'teardown_failed': bool(getattr(exc, 'teardown_failed', False))}, ensure_ascii=True))
         return 1
     print(json.dumps(result, ensure_ascii=True, indent=2))
     return 0

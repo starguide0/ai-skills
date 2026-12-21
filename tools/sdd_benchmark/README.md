@@ -1,5 +1,75 @@
 # SDD 누적 시나리오 측정 프로브
 
+## 범용 시나리오 실행기
+
+배포용 SDD 스킬 원본은 `skills/spec-guided-development/`에 있습니다. 이 폴더에는 Git으로 관리하는 벤치마크 코드와 시나리오·평가기 원본을 둡니다. 로컬 산출물은 저장소 루트의 `.local/sdd/` 아래에 모읍니다. `runs/`에는 실행 결과, `work/`에는 작업 자료와 증거, `tmp/`에는 SDD 전용 실행 환경을 둡니다. 실행 경로는 저장소 루트 기준입니다.
+
+`portable_benchmark.py`는 공개 시나리오, 비공개 평가 설정, AI 어댑터를 각각 입력받습니다. 새 서비스는 이 세 입력과 독립 평가기를 연결해 등록합니다. 공통 실행기는 명세 제안, 모의 승인, 구현 제출, 평가, 제한된 재시도와 다음 단계 진행을 관리합니다. 기존 `Probe`가 배점과 증거를 기록합니다.
+
+| 입력과 출력 | 계약 |
+|---|---|
+| 공개 시나리오 | `schemas/scenario.schema.json`. 단계 ID·요청, 선택적 초기 프로젝트 `seed`, 명세 경로, 구현 경로 패턴, 질문·평가 재시도 한도 |
+| 비공개 평가 설정 | `schemas/evaluation.schema.json`. 같은 순서의 단계 ID, 선택적 고정 답변, 평가 명령, 시간 제한, 기준 ID·배점·중대 실패, 고정할 의존 파일 |
+| AI 어댑터 설정 | `schemas/adapter.schema.json`. 실행 명령, 시간 제한, 고정할 의존 파일. 명령은 표준 입력과 출력에서 JSON 객체 하나를 교환 |
+| AI 요청·응답 | `schemas/request.schema.json`, `schemas/response.schema.json`. 현재 단계와 공개 소스, 실제로 전달된 답변, 승인 파일 해시를 입력받아 질문·명세 제안·구현 파일을 반환. 토큰 사용량은 제공 가능한 경우 기록 |
+| 평가 응답·기록 | `schemas/result.schema.json`. 평가 기준별 `pass`·`fail`·`unmeasured`와 근거, 선택적 `carry`. `Probe`가 `report.json`과 `evidence/evidence.sqlite`에 결과를 저장 |
+
+명령의 `@python`은 실행 중인 Python이고, `@manifest/`와 `@benchmark/`는 각각 설정 파일의 디렉터리와 도구 폴더입니다. `@evidence/`는 평가 증거 폴더입니다. 평가 명령 끝에는 대상 프로젝트 경로, 단계 ID, 평가 문맥 JSON 경로를 전달합니다. `carry`는 통과한 평가 후에만 증거 폴더의 `carry.json`에 기록합니다. 실패한 평가는 비공개 근거를 노출하지 않고 일반 재검토 메시지만 AI에 전달합니다.
+
+설정·명령은 신뢰하는 실행 담당자가 제공합니다. 명세 제안은 명세 경로에, 구현은 등록한 구현 경로에만 반영됩니다. 이 실행기의 모의 승인은 경로와 내용 해시를 묶는 시험 절차입니다. 명세의 의미를 사람이 승인했는지 평가하려면 별도 기준이 필요합니다. 임의의 외부 어댑터와 평가 명령에 대한 시스템 수준 격리는 실행 환경 담당자가 구성합니다. 포함된 Node.js 예제는 후보 코드를 네트워크 없는 읽기 전용 Docker에서 실행하고, 정답 비교는 컨테이너 밖에서 수행합니다.
+
+```powershell
+python -m pip install -r tools/sdd_benchmark/requirements-portable.txt
+python tools/sdd_benchmark/legacy_benchmark.py payment .local/sdd/work/payment-package
+python tools/sdd_benchmark/portable_benchmark.py --scenario .local/sdd/work/payment-package/scenario.json --evaluation .local/sdd/work/payment-package/evaluation.json --adapter <adapter.json> --root .local/sdd/runs/payment-01
+```
+
+`inventory`, `collaboration`도 같은 방법으로 등록할 수 있습니다. 등록기는 기존 요청·답변을 그대로 내보내고 원래 서비스 평가기를 호출합니다. 이 경로의 기존 세 시나리오는 원본의 Markdown·`contract.json` 제출 형식을 사용합니다. 아래 `langgraph_pilot.py`는 SDD 본체를 직접 측정하는 기존 전용 경로입니다. 범용 실행기의 결과는 공통 제출·승인·평가 절차에서의 성능을 나타냅니다.
+
+아래는 Node.js 예제에 로컬 llama.cpp 어댑터를 지정하는 `adapter.json`입니다. 로컬 서버가 지정한 모델을 제공해야 합니다. Codex는 `llama` 대신 `codex`와 모델을 지정하고, Claude Code는 `claude`와 모델 및 네이티브 실행 파일 경로를 지정합니다. 어댑터를 직접 만들 때는 같은 JSON 표준 입출력 계약을 사용합니다.
+
+```json
+{
+  "version": 1,
+  "id": "qwen-local",
+  "argv": ["@python", "@benchmark/benchmark_ai.py", "llama", "--endpoint", "http://127.0.0.1:18189", "--model", "qwen2.5-coder-1.5b"],
+  "timeout": 240
+}
+```
+
+```powershell
+python tools/sdd_benchmark/portable_benchmark.py --scenario tools/sdd_benchmark/examples/node-reservations/scenario.json --evaluation tools/sdd_benchmark/examples/node-reservations/evaluation.json --adapter <adapter.json> --root .local/sdd/runs/node-reservations-01
+```
+
+## 구조화 SDD 누적 실행
+
+2026-11-06 전달 계약 보완 후 새 실행은 24단계 중 **16단계 완료·3단계 중단·5단계 미실행**이다. [최신 결과와 중단 원인](../../docs/spec-guided-development/STRUCTURED-PIPELINE-RERUN-2026-11-06.md)을 확인한다. [앞선 실행 결과](../../docs/spec-guided-development/STRUCTURED-RERUN-2026-11-06.md)는 별도로 보존한다.
+
+`structured_pilot.py`는 현재 JSON 명세·업무 의미·결정 근거·정확한 변경 승인 기능을 연결한다. 결제·재고·협업 중 하나를 지정하며, 같은 서비스의 8단계는 이전 저장 상태를 이어받는다. 단계별 명세 제안·구현·검토는 새 CLI 컨텍스트다. 제안/구현/검토/이유 조회는 `gpt-6.1-sol` medium, 구현 보정은 최대 한 번 `gpt-6-luna` high로 요청한다.
+
+```text
+python tools/sdd_benchmark/structured_pilot.py --domain payment --root <새-실행-폴더>/payment-r1
+```
+
+실제 Docker 엔진, `series.IMAGE`의 기존 고정 이미지, 로그인된 Codex CLI가 필요하다. 후보 서비스 코드는 기존 제한 컨테이너에서만 실행한다. 실행기는 후보 코드를 대신 고치지 않으며, 미해결 실패에서는 해당 서비스의 다음 단계를 시작하지 않는다. 시간 초과·증거 부족은 측정 불가와 구분해 기록한다.
+
+| 검증 대상 | 방법 |
+|---|---|
+| 표현 가능한 스칼라 정책 | 실제 `sdd.py prepare/record-approval/verify`, 생성 결과, 실제 서비스 응답을 읽는 어댑터 |
+| 컬렉션·데이터 이관·전체 API | 변경하지 않은 서비스별 Docker 검사기, `domain-contract` 등록 검사 |
+| 업무 의미·결정 이유·출처 | 구조화 지식 보존 및 다음 단계 새 컨텍스트의 `check-answer` 검사 |
+| 미승인 누락 | 정확한 변경 범위가 없는 후보를 실제 승인 명령에서 차단; 별도 메모리 변형 프로브 |
+| 최종 저장 상태 | 활동 결과 저장 후 검사·구조화 리뷰·완료, 즉시 완료 버전 최신성 확인 |
+| 독립 검토 | 실제 SDD 리뷰 요청·해시 확인 원문·현재 검사기 및 기준·이전 파일 존재 증거를 공급하고 구조화 결과 기록 |
+
+`specs/service.json`은 스칼라 실행 규칙과 프로젝트 지식, `specs/interface.json`은 외부 검증 대상의 구조화 API 계약, `contract.json`은 기존 시험의 누적 정책 키를 관리한다. 생성 Markdown은 구현·검토의 규칙 입력에 넣지 않는다. 모든 서비스 규칙이 스칼라 언어로 컴파일됐다는 주장은 하지 않는다.
+
+승인은 현재 단계의 고정된 가상 사용자 선택과 구체적인 후보 검토로 시뮬레이션한다. 실제 사용자 신원을 인증하지 않는다. 코딩 에이전트에는 현재 단계만 공급하고, 검토 에이전트에는 원문 평가 증거도 공급한다. 이 프롬프트·입력 격리는 OS 파일 읽기 권한 격리와 다르다. 모델의 도구 사용 여부는 원시 CLI 이벤트로 별도 확인해야 한다.
+
+`--replay-from`은 요청·응답 스키마·모델·추론 설정이 모두 같은 완료 응답만 재사용한다. 이를 독립 반복 실행으로 세지 않는다. 실행 준비 오류·모델 실패·복구는 원래 결과와 함께 보존한다.
+
+명시적 모델 설정으로 결제 8단계를 순차 실행하는 제한 CLI 어댑터는 `payment_pilot.py`다. 구현·일반 리뷰는 Sol Medium, 단계별 최대 1회 수정은 Luna High, 전체 8단계 통과 후 최종 리뷰 1회는 Sol High를 요청한다. 첫 실패 또는 예산 한도에서 중단한다. 운영 자동 훅/파이프라인과 다른 벤치마크 전송 프로토콜이다. 실제 2026-11-02 실행은 승인 대상 문서 변경으로 1단계에서 중단됐으며 [결과와 사용량](../../docs/spec-guided-development/PAYMENT-MODEL-PILOT-2026-11-02.md)에 상세히 기록했다.
+
 이 도구는 **시험 진행자가 사용하는 관측·평가 실행기**다. 운영 스킬의 동작 지침이나 정답을 구현 에이전트에 추가하지 않는다. Python 3.10 이상 표준 라이브러리만 사용한다.
 
 ## 구성
@@ -149,3 +219,67 @@ python tools/sdd_benchmark/probe.py --store <외부-증거-폴더> report
 - 명세의 자연어 의미, 질문의 적절성, 미등록 의존성은 서비스별 평가기와 별도 검토 대상이다. 에이전트의 자체 선언을 객관적 증거로 승격하지 않는다.
 
 실제 에이전트 전송·호스트 이벤트 어댑터와 서비스별 비공개 기준을 연결한 뒤에야 누적 SDD 벤치마크를 실행할 수 있다. 이 도구만 설치했다고 측정이 자동 시작되지는 않는다.
+
+
+## 구조화 시나리오의 파일 제출 계약
+
+`structured_protocol.phase_contract()`가 단계별 안내, AI 출력 스키마, Python의 필수 파일 검사를 함께 정의한다. 제안 단계는 구조화 명세 3개를, 구현 단계는 `service.py`와 `tests/test_service.py` 전체 내용을 제출한다. 수정 단계는 두 파일 중 변경할 파일만 제출할 수 있다. 이것은 이 벤치마크의 제출 조건이다.
+
+AI는 `{result:{kind,message,questions,files}}` 형식으로 응답한다. `files`는 허용된 경로를 키로 갖는 객체다. 미해결 정책은 `needs_decision`으로 반환하며 파일을 제출하지 않는다. 제안 단계의 추가 질문도 파일을 변경하지 않는다. Python은 전체 제출물을 먼저 검사하고, 필수 파일 누락·허용하지 않은 경로·구문 오류가 있으면 파일에 쓰기 전에 거부한다. 이전 실행의 배열 형식 응답도 재검사할 수 있으며 같은 필수 파일 조건을 적용한다.
+
+리뷰 단계에는 현재 요청값으로 생성한 별도 스키마를 전달한다. 서비스 기능 검사, 리뷰 결과 등록, 완료 기록은 각각의 결과로 보고한다.
+# Whole-request LangGraph benchmark
+
+Latest verification: the frozen r7 cycle completed 15 of 24 stages, stopped 2 and did not reach 7. Payment completed all eight stages; inventory stopped on a simulated-answer gap; collaboration stopped at stage seven when its supplemental probe exceeded the fixed 45-second limit. A separately frozen inventory-only follow-up, with a reviewed clarification of the original request and unchanged original oracle/answer files, completed eight stages. [2026-11-18 results, actual causes and audit evidence](../../docs/spec-guided-development/LANGGRAPH-RERUN-2026-11-18.md). These are separate runs; the combined latest service results do not establish a single successful 24-stage cycle. [Earlier r4 report](../../docs/spec-guided-development/LANGGRAPH-THREE-SERVICE-2026-11-17.md).
+
+`langgraph_pilot.py` connects the unchanged payment, inventory and collaboration eight-stage suites to the production `workflow.Workflow` entry. It supersedes direct lifecycle-command orchestration for experiments intended to measure the current whole-request scheduler.
+
+```powershell
+<python-with-workflow-dependencies> tools/sdd_benchmark/langgraph_pilot.py prepare --root <new-run-directory>
+<python-with-workflow-dependencies> tools/sdd_benchmark/langgraph_pilot.py run --root <run-directory> --domain payment
+<python-with-workflow-dependencies> tools/sdd_benchmark/langgraph_pilot.py run --root <run-directory> --domain inventory
+<python-with-workflow-dependencies> tools/sdd_benchmark/langgraph_pilot.py run --root <run-directory> --domain collaboration
+<python-with-workflow-dependencies> tools/sdd_benchmark/langgraph_pilot.py summary --root <run-directory>
+```
+
+### Shared correction policy
+
+`retry-policy.json` controls all benchmark correction routes. To use project-specific settings, prepare a new run with `--retry-policy <json-file>`. Preparation validates and freezes the selected policy; settings cannot be changed during the run.
+
+```json
+{
+  "version": 1,
+  "max_retries_per_stage": 2,
+  "stop_on_repeated_failure": true,
+  "retryable_kinds": ["proposal", "test_evidence", "test_fixture", "implementation", "transport", "request"]
+}
+```
+
+One persisted budget belongs to each service's scenario stage. Proposal corrections, supplementary-test corrections, implementation repairs, native-call timeout retries, and restarted requests all reserve from that same budget before execution. A new change ID, a different correction kind, or a nested timeout recovery does not reset the count. The count limits correction attempts, not the total number of AI calls; initial work and independent review still have their own roles. The existing service-wide call cap and SDD safety limits remain in effect.
+
+The repeated-failure condition compares failure data with its protected input version; it does not infer semantic equivalence between differently worded errors. A zero count disables corrections; `retryable_kinds` restricts permitted routes. Failed corrections consume the count. Exhaustion, a repeated failure, a disallowed route, or an interrupted correction stops the stage and is saved in `report.json` under `retries`. Unresolved meaning, unconfirmed process cleanup, and a change to protected inputs always stop; configuration cannot authorize changing approved specifications, original expected answers, or the original supplemental script. Fixture amendments preserve existing setup amendments as well as original assertions. A correction result cannot substitute for registered checks or independent review.
+
+Prepare only after connection tests pass. It hashes deployed skill, controller and original suite sources and records runtime versions, image and explicit role model settings. Do not edit those sources during a run. Each service owns its project, SQLite checkpoints, model calls and actual accumulated data; stages within one service run serially. A stopped service leaves later stages not reached; other services can continue. Do not automatically restart an already started domain.
+
+The public requests still contain legacy Markdown/flat-JSON transport directions. The appended adapter explicitly makes canonical IR authoritative and reads the same policy observations from input-free `policy-<key>` decision rules. Expected policies and all original behavior/regression/migration assertions remain unchanged. No controller writes candidate service code or canonical specifications. Simulated answers are delivered only after actual questions, and approvals are labelled simulated.
+
+Reviewer-only evaluator originals are omitted from implementation inputs and deterministically removed from repair inputs. Manual criteria, when proposed, use a separate actual read-only model and an optional Docker-only assertion script; their evidence is labelled AI review. All application and probe execution is network-disabled, read-only and non-root. Host AST inspection does not import candidate code. No result claims full formal equivalence or three-repeat reliability.
+
+The `semantic-assertions` check runs supplemental tests authored by a separate read-only verification model from approved canonical rules before candidate installation. Expected behavior is not derived from service output. Assertions stay unchanged during repairs with the same approved specification; only their source binding is refreshed. The previous stage's script and canonical sources are preserved for comparison and deliberate assertion replacements are explained. These AI-generated tests are reported separately from the unchanged independent suite oracle.
+
+Completed activity evidence and source checkpoints are written before the carried state advances. Failed/inconclusive verification does not authorize a no-op implementation merely to retry a review. A stopped frozen run is retained; a controller correction requires a separately prepared, newly frozen run.
+
+Specification-only corrections may have no implementation paths: approved canonical changes are applied before verification, without resubmitting unchanged application code. Review input includes every registered Python projection, including unchanged architectural contracts. An inconclusive review may request an evidence-only follow-up within the shared correction budget; it appends separately executed assertions while preserving existing assertions. Missing business decisions stop the correction. If the added assertions fail against a current approved snapshot, the production workflow returns to its existing verification/repair node. Neither the controller nor an evidence author changes candidate source or a review verdict.
+
+Current/prior canonical specifications remain in authoritative review inputs and authoring copies remain in the host assertion ledger, rather than being repeated inside both runtime probe records. Verification authors receive the registered checks' responsibilities. Native JSONL events and timeout partial output are retained. A fresh read-only retry requires available shared budget, confirmed process cleanup and unchanged project inputs; incomplete responses are retained separately and never accepted. Existing correct source may take the explicit verification-only path through all checks and review.
+
+Test-author clarifications define missing terms in the pre-existing fixture contract before a run. Inventory order `reserved` means the nonnegative outstanding reserved quantity, consistent with the original oracle. Original requests, answers, activities and expected results remain intact. Optional actual parent-project clarifications are separate frozen inputs, with their own evidence references and acceptance criterion.
+
+Both verification authors receive exact registered generated-Python originals and version hashes, so approved generated-evaluator criteria can be checked without inventing an interface. A proposal whose current policy decisions still have draft status may receive an AI correction from the shared budget before staging. The first result, validation findings and actual corrected result remain in the ledger; the controller never rewrites decision statuses.
+
+`langgraph_workflow.BenchmarkWorkflow` owns scenario fixture preparation. The benchmark bridge instantiates this subclass; the skill's ordinary `workflow.Workflow` directly runs its registered checks and review. The dependency points from the benchmark to the skill. Fixture preparation and its regression tests live under `tools/sdd_benchmark/`.
+
+The benchmark subclass runs its verification preparer after implementation, before ordinary checks. Passing supplemental probes require no extra model call. A failure goes to an independent verification-support author and reviewer: permitted amendments add bounded setup statements using existing helpers, or enable deterministic bytes-only comparison support in a pure JSON comparator. The original authored script and every original expected assertion remain stored unchanged. The renderer rejects rebinding, early exits and arbitrary helper rewrites. Amendments follow canonical meaning, even when the resulting test still fails; normal registered checks and source repair decide application conformance. Original suite oracles are never amended. Unresolved support defects block rather than authorize application edits.
+
+Probe command output contains bounded traceback/source locations and artifact hashes, not another copy of the complete script. Full source remains in the registered evidence artifact. This prevents a long test body from displacing the actual failure in bounded repair inputs.
+

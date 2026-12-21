@@ -1,0 +1,23 @@
+{
+  "example_only": true,
+  "requirements": [
+    {
+      "id": "capacity",
+      "meaning": "Available capacity is the number of seats still reservable, not the original capacity.",
+      "rule": "A request equal to available capacity is allowed.",
+      "reason": "The example permits using every available seat."
+    },
+    {
+      "id": "confirmation",
+      "meaning": "A pending reservation has not been confirmed; a confirm event requests confirmation.",
+      "rule": "Only a pending reservation with enough capacity can be newly confirmed.",
+      "reason": "A repeated confirmation must not consume seats again."
+    },
+    {
+      "id": "debit",
+      "meaning": "Requested seats are the positive number of seats to reserve in this operation.",
+      "rule": "Subtract requested seats only when the reservation is accepted.",
+      "reason": "Rejected or waiting operations must preserve available capacity."
+    }
+  ]
+}

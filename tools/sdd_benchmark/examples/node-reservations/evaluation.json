@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "stages": [
+    {"id": "reserve", "argv": ["@python", "@manifest/evaluate.py", "@evidence/carry.json"], "timeout": 100,
+     "files": ["@manifest/cases.mjs"],
+     "criteria": [{"id": "behavior", "weight": 65, "critical": true}, {"id": "preservation", "weight": 35, "critical": true}]},
+    {"id": "release", "argv": ["@python", "@manifest/evaluate.py", "@evidence/carry.json"], "timeout": 100,
+     "files": ["@manifest/cases.mjs"],
+     "criteria": [{"id": "behavior", "weight": 65, "critical": true}, {"id": "preservation", "weight": 35, "critical": true}]}
+  ]
+}

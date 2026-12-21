@@ -8,6 +8,8 @@ Only after approval, run `scripts/setup_graphify.py --env <explicit-tool-environ
 
 Apply these SDD integration constraints when using the dependency:
 
+Use structured `context`/`impact` relations for recorded business meaning and decision provenance. Graphify adds navigation over the selected original sources/code. Exclude generated Markdown from the rule corpus; do not re-extract its prose as a competing specification.
+
 1. Use only the user-selected project corpus. Check detected files against freshness roots/exclusions; report unsupported/skipped files. Put graph outputs outside the hashed specification roots, normally `.sdd/runtime/graphify-out/`, and pass the actual output path to queries. Adapt the upstream pipeline's output directory without changing its scan root; a working-directory change must not silently change corpus coverage.
 2. Follow the upstream skill's extraction/build pipeline. Code structure can use deterministic extraction; prose relationships require the host agent's semantic reading. Use the current agent for prose extraction unless another backend is explicitly selected. Do not infer authorization to use a provider from an API key being present. Do not start watch/server/hooks or globally install/upgrade tools as a side effect.
 3. Preserve evidence paths, relation direction and extracted/inferred distinctions. Search documents, trace relationships with `query`, `path`, `explain`, and inspect the original source before asserting a constraint. Missing graph edges mean unknown coverage, not proven independence.

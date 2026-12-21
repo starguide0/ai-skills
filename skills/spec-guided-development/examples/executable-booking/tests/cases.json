@@ -1,0 +1,117 @@
+[
+  {
+    "inputs": {
+      "seats": 3,
+      "requested": 2,
+      "state": "pending",
+      "event": "confirm"
+    },
+    "expected": {
+      "capacity": true,
+      "accept": true,
+      "remaining": 1,
+      "next-state": "confirmed"
+    }
+  },
+  {
+    "inputs": {
+      "seats": 2,
+      "requested": 2,
+      "state": "pending",
+      "event": "confirm"
+    },
+    "expected": {
+      "capacity": true,
+      "accept": true,
+      "remaining": 0,
+      "next-state": "confirmed"
+    }
+  },
+  {
+    "inputs": {
+      "seats": 1,
+      "requested": 2,
+      "state": "pending",
+      "event": "confirm"
+    },
+    "expected": {
+      "capacity": false,
+      "accept": false,
+      "remaining": 1,
+      "next-state": "pending"
+    }
+  },
+  {
+    "inputs": {
+      "seats": 3,
+      "requested": 2,
+      "state": "pending",
+      "event": "wait"
+    },
+    "expected": {
+      "capacity": true,
+      "accept": false,
+      "remaining": 3,
+      "next-state": "pending"
+    }
+  },
+  {
+    "inputs": {
+      "seats": 3,
+      "requested": 2,
+      "state": "confirmed",
+      "event": "confirm"
+    },
+    "expected": {
+      "capacity": true,
+      "accept": false,
+      "remaining": 3,
+      "next-state": "confirmed"
+    }
+  },
+  {
+    "inputs": {
+      "seats": true,
+      "requested": 2,
+      "state": "pending",
+      "event": "confirm"
+    },
+    "expected_error": "input seats: expected integer"
+  },
+  {
+    "inputs": {
+      "seats": 3,
+      "requested": 0,
+      "state": "pending",
+      "event": "confirm"
+    },
+    "expected_error": "input requested: violates minimum"
+  },
+  {
+    "inputs": {
+      "seats": 3,
+      "requested": -1,
+      "state": "pending",
+      "event": "confirm"
+    },
+    "expected_error": "input requested: violates minimum"
+  },
+  {
+    "inputs": {
+      "seats": -1,
+      "requested": 2,
+      "state": "pending",
+      "event": "confirm"
+    },
+    "expected_error": "input seats: violates minimum"
+  },
+  {
+    "inputs": {
+      "seats": 3,
+      "requested": 2,
+      "state": "unknown",
+      "event": "confirm"
+    },
+    "expected_error": "input state: value outside enum"
+  }
+]

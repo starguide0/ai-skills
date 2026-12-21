@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "id": "sdd-content-policy",
+  "categories": {
+    "business-rule": "User-visible outcomes, business obligations, permissions and state policies.",
+    "api-contract": "Public inputs, outputs, errors and compatibility.",
+    "data-contract": "Stored meaning, schema, validity and migration obligations.",
+    "design": "Presentation and interaction decisions with a lasting consumer.",
+    "architecture": "Technical boundaries and implementation constraints.",
+    "test-guide": "Verification procedures and coverage obligations.",
+    "workflow": "Agent roles, approval, edit permissions, retries and completion procedure."
+  },
+  "document_kinds": {
+    "behavior": [
+      "business-rule",
+      "data-contract"
+    ],
+    "business": [
+      "business-rule"
+    ],
+    "api-contract": [
+      "api-contract",
+      "business-rule",
+      "data-contract"
+    ],
+    "domain-contract": [
+      "business-rule",
+      "data-contract"
+    ],
+    "schema": [
+      "data-contract"
+    ],
+    "data-contract": [
+      "data-contract"
+    ],
+    "design": [
+      "design"
+    ],
+    "architecture": [
+      "architecture"
+    ],
+    "test-guide": [
+      "test-guide"
+    ],
+    "workflow": [
+      "workflow"
+    ]
+  },
+  "requirements": [
+    "Classify proposed normative content by the decision it controls and its intended reader. Service behavior and agent workflow have separate owners. Never copy agent instructions or discussion process into service invariants.",
+    "Find an existing authoritative rule before adding a definition. Identify its source path, stable record ID or JSON pointer, subject, conditions, exceptions and outcome. Define the same scoped rule once; consumers refer to it.",
+    "Inspect apparent duplicates in both directions. Paraphrases, broader/narrower conditions, overrides, exceptions and different units or subjects are not safely interchangeable. Resolve conflicts before consolidation. Preserve meaningful distinctions and evidence.",
+    "Machine equality is limited to explicitly selected normative collections. Repeated source evidence, historical decisions, generated views, illustrative examples and ordered decision cases are not duplicate rule definitions.",
+    "Use existing language reference mechanisms for executable rules. In declarative invariants/operation constraints use a local $ref to a registered normative owner, and declare its document dependency. A reference never supplies an independent competing definition.",
+    "When consolidating existing definitions, show the actual meaning change or unchanged equivalence, update all consumers and obtain applicable approval. Never silently delete a rule, its reason, exceptions or source to satisfy a duplicate check.",
+    "Review new, changed and surviving content for correct owner and semantic overlap even when the mechanical content audit reports no errors. Untyped prose and differently worded duplicates require semantic review."
+  ],
+  "mechanical_boundary": "The script checks exact duplicates within one collection, declared categories, registered references, dependency coverage and reference cycles. Cross-scope identical text is a review candidate, not an automatic merge. It does not classify arbitrary language or prove semantic uniqueness."
+}

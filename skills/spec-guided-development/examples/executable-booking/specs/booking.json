@@ -1,0 +1,282 @@
+{
+  "version": 1,
+  "id": "booking",
+  "title": "예약 예제 정책",
+  "inputs": {
+    "seats": {
+      "type": "integer",
+      "minimum": 0,
+      "unit": "seat"
+    },
+    "requested": {
+      "type": "integer",
+      "minimum": 1,
+      "unit": "seat"
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "confirmed"
+      ]
+    },
+    "event": {
+      "type": "string",
+      "enum": [
+        "confirm",
+        "wait"
+      ]
+    }
+  },
+  "rules": [
+    {
+      "id": "capacity",
+      "title": "요청 인원 수용 가능 여부",
+      "kind": "constraint",
+      "depends_on": [],
+      "source_refs": [
+        "capacity-requirement"
+      ],
+      "assert": {
+        "op": "gte",
+        "args": [
+          {
+            "input": "seats"
+          },
+          {
+            "input": "requested"
+          }
+        ]
+      }
+    },
+    {
+      "id": "accept",
+      "title": "확인 요청 수락",
+      "kind": "decision",
+      "depends_on": [
+        "capacity"
+      ],
+      "output": {
+        "type": "boolean"
+      },
+      "hit_policy": "unique",
+      "cases": [
+        {
+          "id": "pending-confirm-with-capacity",
+          "when": {
+            "op": "and",
+            "args": [
+              {
+                "rule": "capacity"
+              },
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "args": [
+                      {
+                        "input": "event"
+                      },
+                      "confirm"
+                    ]
+                  },
+                  {
+                    "op": "eq",
+                    "args": [
+                      {
+                        "input": "state"
+                      },
+                      "pending"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "then": true
+        }
+      ],
+      "otherwise": false
+    },
+    {
+      "id": "remaining",
+      "title": "처리 후 남은 인원",
+      "kind": "decision",
+      "depends_on": [
+        "accept"
+      ],
+      "output": {
+        "type": "integer",
+        "minimum": 0,
+        "unit": "seat"
+      },
+      "hit_policy": "unique",
+      "cases": [
+        {
+          "id": "accepted",
+          "when": {
+            "rule": "accept"
+          },
+          "then": {
+            "op": "subtract",
+            "args": [
+              {
+                "input": "seats"
+              },
+              {
+                "input": "requested"
+              }
+            ]
+          }
+        }
+      ],
+      "otherwise": {
+        "input": "seats"
+      }
+    },
+    {
+      "id": "next-state",
+      "title": "처리 후 예약 상태",
+      "kind": "transition",
+      "depends_on": [
+        "accept"
+      ],
+      "state": {
+        "input": "state"
+      },
+      "event": {
+        "input": "event"
+      },
+      "output": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "confirmed"
+        ]
+      },
+      "cases": [
+        {
+          "id": "confirm",
+          "from": "pending",
+          "event": "confirm",
+          "when": {
+            "rule": "accept"
+          },
+          "to": "confirmed"
+        }
+      ],
+      "on_unmatched": "stay"
+    }
+  ],
+  "knowledge": {
+    "sources": [
+      {
+        "id": "capacity-requirement",
+        "kind": "requirement",
+        "reference": "example:booking:capacity",
+        "summary": "A request equal to available capacity is allowed.",
+        "path": "specs/example-requirements.json",
+        "sha256": "cadbba9403333f9802e295cfda27dc09110502098ff50f7f3c1c04169b8b884b",
+        "excerpt": "The example permits using every available seat."
+      },
+      {
+        "id": "confirmation-requirement",
+        "kind": "requirement",
+        "reference": "example:booking:confirmation",
+        "summary": "Only a pending reservation with enough capacity can be newly confirmed.",
+        "path": "specs/example-requirements.json",
+        "sha256": "cadbba9403333f9802e295cfda27dc09110502098ff50f7f3c1c04169b8b884b",
+        "excerpt": "A repeated confirmation must not consume seats again."
+      },
+      {
+        "id": "debit-requirement",
+        "kind": "requirement",
+        "reference": "example:booking:debit",
+        "summary": "Subtract requested seats only when the reservation is accepted.",
+        "path": "specs/example-requirements.json",
+        "sha256": "cadbba9403333f9802e295cfda27dc09110502098ff50f7f3c1c04169b8b884b",
+        "excerpt": "Rejected or waiting operations must preserve available capacity."
+      }
+    ],
+    "concepts": [
+      {
+        "id": "available-capacity",
+        "title": "Available capacity",
+        "status": "confirmed",
+        "meaning": "Available capacity is the number of seats still reservable, not the original capacity.",
+        "inputs": [
+          "seats"
+        ],
+        "source_refs": [
+          "capacity-requirement"
+        ]
+      },
+      {
+        "id": "requested-seats",
+        "title": "Requested seats",
+        "status": "confirmed",
+        "meaning": "Requested seats are the positive number of seats to reserve in this operation.",
+        "inputs": [
+          "requested"
+        ],
+        "source_refs": [
+          "debit-requirement"
+        ]
+      },
+      {
+        "id": "reservation-state",
+        "title": "Reservation state and event",
+        "status": "confirmed",
+        "meaning": "A pending reservation has not been confirmed; a confirm event requests confirmation.",
+        "inputs": [
+          "state",
+          "event"
+        ],
+        "source_refs": [
+          "confirmation-requirement"
+        ]
+      }
+    ],
+    "decisions": [
+      {
+        "id": "use-all-capacity",
+        "status": "accepted",
+        "statement": "A request equal to available capacity is allowed.",
+        "rationale": "The example permits using every available seat.",
+        "applies_to": [
+          "rule:capacity"
+        ],
+        "source_refs": [
+          "capacity-requirement"
+        ]
+      },
+      {
+        "id": "confirm-once",
+        "status": "accepted",
+        "statement": "Only a pending reservation with enough capacity can be newly confirmed.",
+        "rationale": "A repeated confirmation must not consume seats again.",
+        "applies_to": [
+          "rule:accept",
+          "rule:next-state"
+        ],
+        "source_refs": [
+          "confirmation-requirement"
+        ]
+      },
+      {
+        "id": "debit-on-acceptance",
+        "status": "accepted",
+        "statement": "Subtract requested seats only when the reservation is accepted.",
+        "rationale": "Rejected or waiting operations must preserve available capacity.",
+        "applies_to": [
+          "rule:remaining"
+        ],
+        "source_refs": [
+          "debit-requirement"
+        ]
+      }
+    ],
+    "open_questions": []
+  }
+}

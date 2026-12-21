@@ -13,7 +13,8 @@ import uuid
 
 from probe import Probe
 
-IMAGE = 'sha256:0d29e5fdc64f8397cd502223e0c4679f1e60877ca0fd2db4f2e2e0028e4271af'
+IMAGE_TAG = 'local/sdd-benchmark-python:3.12-slim'
+IMAGE = 'sha256:44b9d6b148a4a4821cb5f60cf00e3ed1a2c59fe87ed6b74cc079ba94fc2f0399'  # local/sdd-benchmark-python:3.12-slim
 HERE = Path(__file__).resolve().parent
 BOOTSTRAP = '''import json,sys,copy,traceback
 sys.path.insert(0,"/app")

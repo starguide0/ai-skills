@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "id": "sdd-phase-contracts",
+  "candidate_semantics": {
+    "authority": "prospective post-approval baseline",
+    "installation_requires": "exact candidate approval and establishment",
+    "accepted_decisions": "Settled decisions describe the target state after approval; they do not establish that actual consent or installation has occurred.",
+    "future_decisions": "Unsettled future ideas remain proposed or unresolved.",
+    "workflow_evidence_owner": "The coordinator records consent separately. Do not demand approval-timing instructions inside service rules or knowledge statements."
+  },
+  "coordinator": {
+    "owns_writes": true,
+    "validate_entire_batch": true,
+    "requirements": [
+      "Reject duplicate/unsafe paths, out-of-scope writes, wrong output categories, stale originals and invalid supported syntax before applying a batch.",
+      "Check approval and inspected file versions before dispatch, before writes and before completion.",
+      "Provide approved source contents and project context, not only the previous conversation or implementer summary.",
+      "workflow.py owns guarded user inputs and phase actions; workflow_graph.py schedules the lifecycle through local LangGraph nodes before coding. pipeline.py remains the bounded review/repair suffix for an already approved batch. Hosts explicitly choose one entry per request.",
+      "Project workflow conditions may add registered checks or human checkpoints, but cannot skip pre-code specification assessment, actual-change approval, version checks, current verification or structured review. Pin policy and registered commands per request.",
+      "For initial or new-owner registration, stage canonical candidates and registration without application edits; require exact preview approval before establishment. Keep typed decision IDs, answers and prerequisites in request runtime, and block implementation for unanswered/deferred choices. Valid question rounds have a separate budget from invalid-plan retries.",
+      "Local SQLite checkpoints record execution location, not consent. Resume signals cannot approve or bypass pending decisions. Read authoritative SDD records on re-entry; replay only exact saved worker results, and require inspection for unresolved in-flight calls."
+    ]
+  },
+  "phases": {
+    "propose": {
+      "inputs": [
+        "request",
+        "current-specification",
+        "project-context",
+        "relevant-implementation",
+        "unresolved-decisions",
+        "content-policy",
+        "current-canonical-owners",
+        "content-audit"
+      ],
+      "writable_categories": [
+        "candidate-specification",
+        "candidate-preview",
+        "change-plan"
+      ],
+      "outputs": [
+        "questions",
+        "candidate-delta"
+      ],
+      "exit": "Return unresolved consequential choices to the user; concrete candidate goes to approval. No implementation writes."
+    },
+    "approve": {
+      "inputs": [
+        "exact-candidate",
+        "generated-preview",
+        "acceptance-and-regression-criteria",
+        "human-approval-reference",
+        "target-original-hashes",
+        "content-audit",
+        "classification-and-ownership-review"
+      ],
+      "writable_categories": [
+        "canonical-specification",
+        "generated-output",
+        "approval-record"
+      ],
+      "outputs": [
+        "approved-baseline"
+      ],
+      "exit": "Resolve content-audit errors and review classification/ownership before consent. Validate scope and unchanged target versions, establish structured JSON and generated outputs, then dispatch implementation. Missing approval or changed inputs stop."
+    },
+    "implement": {
+      "inputs": [
+        "approved-baseline",
+        "project-context",
+        "relevant-current-code-tests",
+        "original-hashes"
+      ],
+      "writable_categories": [
+        "source",
+        "tests"
+      ],
+      "outputs": [
+        "scoped-edits",
+        "decision-request",
+        "verification-only-request"
+      ],
+      "exit": "Return a decision request with zero edits when specification meaning or protected verification inputs must change. Reject canonical/generated/control/fixed-case/adapter/protected-verification edits before writes. For existing scoped files already meeting approved criteria, verification_only with edits=[] proceeds to all registered checks and independent review; it does not claim completion and cannot stand in for missing implementation files."
+    },
+    "review": {
+      "inputs": [
+        "approved-baseline",
+        "project-context",
+        "actual-code-test-diff",
+        "pre-change-tests",
+        "actual-check-results",
+        "manual-evidence",
+        "content-policy",
+        "content-audit"
+      ],
+      "writable_categories": [],
+      "outputs": [
+        "pass",
+        "changes_required",
+        "inconclusive"
+      ],
+      "exit": "Read original inputs, cite evidence for all criteria and preserve unknowns. Findings return together to bounded repair. No project writes or new policy decisions."
+    },
+    "repair": {
+      "inputs": [
+        "approved-baseline",
+        "project-context",
+        "current-findings",
+        "actual-failures",
+        "allowed-current-source-test-versions"
+      ],
+      "writable_categories": [
+        "source",
+        "tests"
+      ],
+      "outputs": [
+        "scoped-edits",
+        "decision-request"
+      ],
+      "exit": "Preserve approved policy, adapters, fixed cases, protected verification inputs and test meaning. New decisions return with zero edits and lock required_decision until settled by the user. Rerun final-state checks and a fresh separate review."
+    },
+    "complete": {
+      "inputs": [
+        "current-baseline",
+        "passing-current-checks",
+        "current-review",
+        "unresolved-findings"
+      ],
+      "writable_categories": [
+        "completion-record"
+      ],
+      "outputs": [
+        "completion-record",
+        "user-facing-result"
+      ],
+      "exit": "Require every selected gate and current version binding. Report verified scope and unresolved matters; preserve old evidence as historical."
+    }
+  }
+}

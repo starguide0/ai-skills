@@ -1,0 +1,197 @@
+{
+  "version": 1,
+  "id": "sdd-operating-policy",
+  "controls": [
+    {
+      "id": "authority",
+      "when": "adopting or changing a managed project",
+      "requirement": "Use the registered structured specification for service rules. Generate human views from it. Preserve existing executable API/schema contracts through explicit references. Resolve competing authorities before depending on them.",
+      "enforcement": "mixed",
+      "mechanisms": [
+        "scripts/spec_ir.py",
+        "scripts/spec_integration.py"
+      ]
+    },
+    {
+      "id": "intent-grounding",
+      "when": "interpreting a concept, field, state or decision",
+      "requirement": "Separate business meaning, approved policy, observed implementation and uncertainty. Record source-grounded meanings and decision scope. An observed filter, schema or test does not establish approved intent. Do not infer missing reasons from plausible benefits.",
+      "enforcement": "mixed",
+      "mechanisms": [
+        "scripts/project_context.py"
+      ]
+    },
+    {
+      "id": "selective-clarification",
+      "when": "a consequential answer cannot be established from current evidence",
+      "requirement": "Show the relevant rule, feasible choices and their consequences; recommend from evidence and allow a free-text answer. Ask only decisions that change required behavior. Reuse an existing precise approval. Exploration, silence and broad direction are not consent.",
+      "enforcement": "agent",
+      "mechanisms": []
+    },
+    {
+      "id": "scope-and-ownership",
+      "when": "selecting maintained project information",
+      "requirement": "Retain independently useful meaning, rules, rationale and evidence with one owner each. Create only needed artifacts. Presentation changes use their design/content owner; refactoring preserves contracts. A small UI element may still change service policy. Each maintained paragraph must support a reader decision or action without prior conversation. Preserve needed context; omit authoring-process explanations and obsolete names. Place migration instructions where a reader must act. Agree the documentation scope before creating new owners and reuse that choice. Apply content-policy for classification and canonical ownership before approval. Use the content audit for structural duplicates/references and separately review semantic overlap.",
+      "enforcement": "mixed",
+      "mechanisms": [
+        "scripts/spec_content.py",
+        "assets/content-policy.json"
+      ]
+    },
+    {
+      "id": "impact",
+      "when": "a concept, policy, data shape or implementation changes",
+      "requirement": "Trace declared consumers, expression inputs, state transitions, permissions, data and tests. Inspect the original evidence. Unknown graph edges are unknown coverage, not independence. Reconcile surviving rules and exceptions as well as new behavior. When responsibilities move, inspect entry points, setup, execution, failure handling and maintained guidance end to end.",
+      "enforcement": "mixed",
+      "mechanisms": [
+        "scripts/project_context.py",
+        "scripts/sdd.py"
+      ]
+    },
+    {
+      "id": "approval-baseline",
+      "when": "before implementation depends on a proposed meaning",
+      "requirement": "Bind exact candidate contents, generated human preview, criteria, unchanged dependencies, protected verification inputs and real approval reference. Do not treat disk contents alone as an approved baseline when an external/user trust baseline is active; advance user baselines only through explicit promotion outside workflow writes. Establish approved structured JSON, generated outputs and independently reviewed protected verification updates before implementation. Recheck original target versions before writes. New meaning returns to approval. Compare against the preserved original structured baseline; show exact additions, changes and removals before consent. Record only intentional approved delta IDs and reasons in accepted_spec_changes and accepted_verification_changes. Missing acknowledgements block establishment; never bulk-acknowledge to pass a check.",
+      "enforcement": "mixed",
+      "mechanisms": [
+        "scripts/sdd.py",
+        "scripts/spec_integration.py",
+        "scripts/spec_changes.py",
+        "scripts/trust_baseline.py"
+      ]
+    },
+    {
+      "id": "phase-ownership",
+      "when": "dispatching workers or applying their outputs",
+      "requirement": "The coordinator validates and owns writes. Give separate contexts to proposal, implementation and review. Validate the whole output batch, scope, path, original hash and supported syntax before writes. Reject forbidden edits as a batch, including claimed cosmetic specification edits.",
+      "enforcement": "mixed",
+      "mechanisms": [
+        "assets/phase-contracts.json",
+        "scripts/pipeline.py"
+      ]
+    },
+    {
+      "id": "test-preservation",
+      "when": "reviewing implementation or test changes",
+      "requirement": "Check both new and approved preserved behavior. Compare trustworthy pre-change tests with current tests. Removed or weakened assertions need approved meaning or equivalent evidence; unclear equivalence is inconclusive. Names, counts and exit codes alone do not establish coverage.",
+      "enforcement": "mixed",
+      "mechanisms": [
+        "scripts/sdd.py",
+        "assets/review-policy.json"
+      ]
+    },
+    {
+      "id": "final-state-checks",
+      "when": "before declaring completion",
+      "requirement": "Check actual final code and state after the last mutation. Supply actual failures to repair. Use meaningful executable checks and current approved manual procedures where needed. Missing, failed, stale or uninspected evidence cannot pass.",
+      "enforcement": "mixed",
+      "mechanisms": [
+        "scripts/sdd.py",
+        "scripts/spec_tool.py"
+      ]
+    },
+    {
+      "id": "rationale-and-history",
+      "when": "preserving or revisiting a decision",
+      "requirement": "Keep current rules separate from proposed and superseded decisions. Link reasons to the exact targets they explain. Do not put transient progress in specifications. Git retains revisions; preserve durable rationale when it supports later decisions. Missing rationale remains unknown.",
+      "enforcement": "mixed",
+      "mechanisms": [
+        "scripts/project_context.py"
+      ]
+    },
+    {
+      "id": "freshness",
+      "when": "resuming, responding from specifications or applying dependent changes",
+      "requirement": "Audit real disk contents and check the shared revision. Reread changed authoritative inputs and acknowledge the exact version per chat. Publication is not approval or proof of understanding. Editing markers inform other readers without locking them.",
+      "enforcement": "mixed",
+      "mechanisms": [
+        "scripts/freshness.py",
+        "scripts/hooks.py"
+      ]
+    },
+    {
+      "id": "batch-boundary",
+      "when": "requesting separate verification",
+      "requirement": "Dispatch after one coherent implementation or repair batch and its checks, not on each file save or ordinary response end. A printed request is not an executed reviewer. Bind returned evidence to the inspected version.",
+      "enforcement": "mixed",
+      "mechanisms": [
+        "scripts/hooks.py",
+        "scripts/codex_review.py",
+        "scripts/stop_hook.py"
+      ]
+    },
+    {
+      "id": "bounded-repair",
+      "when": "automatically repairing findings",
+      "requirement": "Repair only concrete current changes-required findings within allowed source/test paths and the configured budget. Do not edit policy, generated outputs, approvals, adapters, fixed cases or protected verification inputs to pass. When repair returns needs_decision, persist a required_decision lock that blocks non-decision plans until the linked human decision is settled. Errors, uncertainty, stale context and policy decisions stop for inspection.",
+      "enforcement": "tool",
+      "mechanisms": [
+        "scripts/pipeline.py",
+        "scripts/workflow.py"
+      ]
+    },
+    {
+      "id": "resume-and-concurrency",
+      "when": "resuming paused work or sharing a working copy",
+      "requirement": "Read current specifications, code and active records instead of trusting conversation memory. Preserve unrelated edits and paused work. Distinguish cancellation from file reversal. Coordinate overlapping writers; freshness hashes do not provide a transaction or code lock.",
+      "enforcement": "mixed",
+      "mechanisms": [
+        "scripts/sdd.py",
+        "scripts/spec_integration.py"
+      ]
+    },
+    {
+      "id": "optional-tools",
+      "when": "using graph search or installing a dependency",
+      "requirement": "Check whether a compatible tool is installed. Before installation or version change disclose package, destination, purpose and download, then obtain explicit consent. Reuse applicable consent. Graph relationships are navigation and require fresh original evidence.",
+      "enforcement": "mixed",
+      "mechanisms": [
+        "scripts/setup_graphify.py",
+        "scripts/freshness.py"
+      ]
+    },
+    {
+      "id": "retirement",
+      "when": "replacing an authoritative representation or removing change inputs",
+      "requirement": "Map every needed fact/control to its new owner and verify the mapping before removing old inputs. Preserve uncommitted originals outside deployed skill paths. Remove obsolete entry links. Review ownership before deletion; do not retain an obsolete source as a competing authority.",
+      "enforcement": "agent",
+      "mechanisms": []
+    },
+    {
+      "id": "claim-boundary",
+      "when": "reporting results or handing work to another agent",
+      "requirement": "Separate recorded intent, observed implementation, verified examples and unresolved coverage. Cite the actual source/version and state what is unknown. Completion does not authorize commit, publication or deployment. A tool record does not authenticate human approval or whole-program correctness.",
+      "enforcement": "agent",
+      "mechanisms": []
+    },
+    {
+      "id": "request-entry",
+      "when": "dispatching a managed development request",
+      "requirement": "Enter the Python full workflow before implementation. Require an attributed current-specification assessment, resolve consequential choices, and establish any approved changed specification before code. Workers submit typed results; the controller chooses phases and applies scoped edits. Project settings add obligations through typed conditions; they do not bypass fixed gates. Host event registration is explicit; an unconnected skill or freshness notice does not enforce request routing.",
+      "enforcement": "mixed",
+      "mechanisms": [
+        "scripts/workflow.py",
+        "scripts/workflow_rules.py",
+        "scripts/workflow_worker.py",
+        "assets/workflow-defaults.json"
+      ]
+    }
+  ],
+  "ownership": {
+    "business_meaning": "structured knowledge concepts",
+    "service_rules": "structured executable rules or explicitly linked executable domain contract",
+    "decision_reasons": "scoped structured decisions with evidence",
+    "presentation": "existing design/content owner",
+    "technical_rationale": "scoped structured decision or explicitly linked design evidence",
+    "verification": "fixed cases, registered checks, reviewed tests and current approved manual evidence",
+    "progress": "runtime change records",
+    "prior_versions": "version control and explicitly preserved migration snapshots"
+  },
+  "states": {
+    "proposed": "Candidate and plan exist; target approval is not established",
+    "approved": "Target and checks approved; implementation may remain incomplete",
+    "paused": "Work retained; explicit resume required",
+    "completed": "Selected current checks and separate alignment review recorded",
+    "discarded": "Workflow abandoned without automatically reverting project files"
+  }
+}

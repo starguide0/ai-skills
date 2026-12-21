@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "documents": [
+    {
+      "id": "booking",
+      "path": "specs/booking.json",
+      "kind": "behavior",
+      "depends_on": [],
+      "code": ["src/*"],
+      "tests": ["tests/*"],
+      "structured": {
+        "markdown": "docs/booking.md",
+        "python": "src/policy_generated.py",
+        "cases": "tests/cases.json",
+        "adapter": "src/adapter.py"
+      }
+    }
+  ],
+  "checks": []
+}

@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "enabled": false,
+  "baseline_checks": null,
+  "repair_on": [
+    "check_failure",
+    "review_findings"
+  ],
+  "limits": {
+    "max_plans": 3,
+    "max_question_rounds": 8,
+    "max_repairs": 1,
+    "timeout": 600,
+    "source_chars": 200000
+  },
+  "models": {
+    "plan": {
+      "model": "gpt-6.1-sol",
+      "effort": "medium"
+    },
+    "implement": {
+      "model": "gpt-6.1-sol",
+      "effort": "medium"
+    },
+    "review": {
+      "model": "gpt-6.1-sol",
+      "effort": "medium"
+    },
+    "repair": {
+      "model": "gpt-6-luna",
+      "effort": "high"
+    }
+  },
+  "rules": [
+    {
+      "id": "high-risk",
+      "when": {
+        "fact": "risk",
+        "equals": "high"
+      },
+      "checks": [],
+      "require": [
+        "approval"
+      ]
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 """Optional real Graphify build/query test; host extraction fixture is explicitly supplied."""
 import importlib.util
+import argparse
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,49 @@ import unittest
 
 @unittest.skipUnless(importlib.util.find_spec('graphify'), 'Graphify optional dependency not installed')
 class GraphifyIntegration(unittest.TestCase):
+    def test_real_graph_invalidates_and_rebuilds_after_spec_change(self):
+        from graphify.build import build_from_json
+        from graphify.export import to_json
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+        import freshness
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / '.sdd').mkdir()
+            (root / 'specs').mkdir()
+            (root / '.sdd/freshness.json').write_text(
+                json.dumps({'version': 1, 'roots': ['specs']}), encoding='utf-8')
+            policy = root / 'specs/policy.md'
+            policy.write_text('Inventory limit is 10.', encoding='utf-8')
+            def call(command, **kwargs):
+                return freshness.run(argparse.Namespace(root=root, command=command, **kwargs))
+            output = root / '.sdd/runtime/graphify-out/graph.json'
+            output.parent.mkdir(parents=True)
+            def build(label):
+                # Explicit extraction fixture: this tests integration, not LLM extraction accuracy.
+                graph = build_from_json({'nodes': [{'id': 'policy', 'label': label,
+                    'type': 'concept', 'source_file': 'specs/policy.md'}], 'edges': []},
+                    directed=True, root=root)
+                to_json(graph, {0: list(graph.nodes)}, str(output))
+            first = call('publish')['hash']
+            call('ack', session='reader', hash=first)
+            build('Inventory limit 10')
+            call('graph-record', hash=first, graph=output.relative_to(root).as_posix())
+            self.assertTrue(call('graph-status')['current_for_published_spec'])
+            self.assertEqual(first, call('audit')['hash'])
+            policy.write_text('Inventory limit is 20.', encoding='utf-8')
+            second = call('audit')['hash']
+            self.assertNotEqual(first, second)
+            self.assertTrue(call('check', session='reader')['reread_required'])
+            self.assertFalse(call('graph-status')['current_for_published_spec'])
+            with self.assertRaises(ValueError):
+                call('graph-record', hash=first, graph=output.relative_to(root).as_posix())
+            build('Inventory limit 20')
+            call('graph-record', hash=second, graph=output.relative_to(root).as_posix())
+            self.assertTrue(call('graph-status')['current_for_published_spec'])
+            self.assertEqual(second, call('audit')['hash'])
+            output.write_text('{}', encoding='utf-8')
+            self.assertFalse(call('graph-status')['current_for_published_spec'])
+
     def test_build_query_and_path_with_source_evidence(self):
         from graphify.build import build_from_json
         from graphify.export import to_json

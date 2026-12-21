@@ -58,6 +58,21 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(out['affected_documents'], ['policy', 'ui'])
         self.assertIn('tests/test_app.py', out['test_candidates'])
 
+    def test_registered_independent_checker_evidence_has_body_and_baseline(self):
+        self.put('verification/oracle.py','assert expected == actual\n')
+        self.config['checks'][0]['evidence_files']=['verification/oracle.py']
+        self.save_config();self.prepare();self.approve();self.cli('verify','--change','retention','--run')
+        request=self.cli('request-review','--change','retention')['review_request']
+        self.assertIn('verification/oracle.py',request['inputs'])
+        self.assertEqual(request['prior_implementation']['src/app.py']['content'],(self.root/'src/app.py').read_bytes().decode('utf-8'))
+        self.assertEqual(request['prior_tests']['verification/oracle.py']['content'],(self.root/'verification/oracle.py').read_bytes().decode('utf-8'))
+        self.put('verification/oracle.py','assert True\n')
+        self.assertFalse(self.cli('status','--change','retention')['mechanically_ready'])
+
+    def test_registered_check_evidence_cannot_escape_project(self):
+        self.config['checks'][0]['evidence_files']=['../outside.py'];self.save_config()
+        self.cli('validate',expected=1)
+
     def test_source_cannot_be_proposal_or_draft(self):
         self.cli('prepare', '--change', 'bad', '--proposal', 'src/app.py', '--plan', 'plan.json', expected=1)
         self.plan['documents'][0]['draft'] = 'tests/test_app.py'
@@ -106,6 +121,7 @@ class WorkflowTests(unittest.TestCase):
         self.cli(*args, '--result', 'fail')
         self.cli('record-review', '--change', 'retention', '--evidence', 'review', expected=1)
         self.cli(*args, '--result', 'pass')
+        self.assertEqual(self.cli('verify','--change','retention','--run')['manual_pending'],[])
         self.cli('record-review', '--change', 'retention', '--evidence', 'review')
         self.cli('complete', '--change', 'retention', '--evidence', 'completed inspection')
         status = self.cli('status', '--change', 'retention')
@@ -357,6 +373,26 @@ class WorkflowTests(unittest.TestCase):
         self.save_plan()
         self.cli('record-approval', '--change', 'retention', '--evidence', 'approved regression coverage')
         self.cli('verify', '--change', 'retention', '--run', expected=1)
+
+    def test_manual_criteria_reconciled_in_verify_and_review_request(self):
+        self.plan['criteria'][0]['manual'] = {'procedure': 'Inspect cancellation output manually'}
+        self.save_plan()
+        self.prepare()
+        self.approve()
+        v1 = self.cli('verify', '--change', 'retention', '--run')
+        self.assertEqual(v1['criteria'][0]['passed'], False)
+        self.assertEqual(v1['manual_pending'], ['cancel'])
+        self.put('.sdd/runtime/manual.txt', 'Manually inspected cancellation output: passed.\n')
+        self.cli('record-manual', '--change', 'retention', '--criterion', 'cancel',
+                 '--reviewer', 'qa', '--result', 'pass', '--evidence-file', '.sdd/runtime/manual.txt')
+        req = self.cli('request-review', '--change', 'retention')['review_request']
+        self.assertTrue(req['manual_complete'])
+        self.assertEqual(req['criteria_results'], [{'id': 'cancel', 'passed': True}])
+        self.assertEqual(req['verification']['criteria'][0]['passed'], True)
+        self.assertEqual(req['verification']['manual_pending'], [])
+        v2 = self.cli('verify', '--change', 'retention', '--run')
+        self.assertEqual(v2['criteria'][0]['passed'], True)
+        self.assertEqual(v2['manual_pending'], [])
 
     def test_terminal_does_not_require_current_config_or_proposal(self):
         self.prepare()

@@ -1,0 +1,6 @@
+FROM python:3.12-slim
+
+LABEL org.opencontainers.image.title="SDD Benchmark Python Runtime" \
+      org.opencontainers.image.description="Isolated stdlib-only Python runtime for tools/sdd_benchmark (do not delete)" \
+      com.ai-skills.component="sdd-benchmark" \
+      com.ai-skills.keep="true"

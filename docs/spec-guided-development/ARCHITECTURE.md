@@ -1,56 +1,362 @@
-# SDD 구조
+# SDD(Spec-Guided Development) 동작 메커니즘 및 원리 상세 가이드
 
-## 시험용 관측·평가 경계
+이 문서는 `skills/spec-guided-development/`의 **전체 동작 메커니즘, 내부 제어 원리, 보안·무결성 경계, 상태 전이, 파일 구조**를 시각적으로 정리한 기준 문서다. (P0-Alpha 및 B-Alpha 거버넌스 반영 완료 기준)
 
-저장소의 `tools/sdd_benchmark/probe.py`는 운영 스킬 외부에서 실행하는 시험 진행자 도구다. 프로젝트 바깥의 SQLite에 파일 원문·변경 경계·메시지·승인 목표·평가 시도를 저장한다. 명세 의미의 정답은 서비스별 독립 평가기가 담당하며 운영 에이전트에는 전달하지 않는다. 누적 프로젝트는 단계 사이 유지하고 초기 실패와 수정 후 결과를 분리한다. 호스트 이벤트 연결, 후보 실행의 OS 격리와 실제 사용자 메시지 수집은 시험 어댑터의 책임이다. 상세 계약은 [벤치마크 프로브](../../tools/sdd_benchmark/README.md)에 있다.
+> **관련 설계 문서:**
+> - Track A 거버넌스 설계: [P0-ALPHA-GOVERNANCE-2026-12-18.md](P0-ALPHA-GOVERNANCE-2026-12-18.md)
+> - Track B 거버넌스 설계: [B-ALPHA-GOVERNANCE-2026-12-18.md](B-ALPHA-GOVERNANCE-2026-12-18.md)
+> - 벤치마크 분리 경계: [BENCHMARK-SEPARATION-2026-11-19.md](BENCHMARK-SEPARATION-2026-11-19.md)
 
-시험의 `series.py`는 현재 단계 요청만 새 에이전트에 전달하고 제출 파일을 프로브의 실행 경계 안에서 반영한다. `suites/`가 고정 응답·기준·누적 활동을 소유한다. 후보 코드는 읽기 전용 프로젝트를 마운트한 Docker에서 실행하며, 반환된 JSON 상태는 실행별 프로젝트에 보존한다. `candidate_checks.py`는 후보 자체 테스트를 기본 배점과 별도로 기록한다. 최종 명세 의미와 경계 조건은 별도 리뷰·탐색 검사로 확인한다. [누적 평가 조건](SEQUENTIAL-BENCHMARK-PROTOCOL-2026-10-27.md).
+---
 
-## 운영 구조
+## 1. 핵심 설계 철학: 3주체 권한 분리
 
-명세의 의미와 승인 여부는 에이전트와 사용자가 판단하고, Python 도구는 승인된 입력과 실제 파일·검사 결과의 일치 여부를 검사한다.
+SDD는 **"AI가 스스로 정책을 정하고, 자기 코드를 고치고, 시험지를 약화시켜 스스로 합격 판정을 내리는 문제"**를 막기 위해 권한을 세 주체로 엄격히 분리한다.
 
-운영 이벤트 실행기 hooks.py는 실제 디스크 스캔·발행·비교를 수행하고 구조화된 결과를 반환한다. 기존 상태 JSON을 재사용하며 읽음·승인·완료를 자동 기록하지 않는다. 호스트 어댑터가 이벤트 호출과 결과 전달을 연결해야 자동 실행된다. 발행 프로세스만 OS 잠금으로 조정하며 읽기와 명세 편집은 차단하지 않는다. 연결 계약은 스킬의 references/hooks.md에서 관리한다.
-
-문서화 범위와 그래프 분석 사용 여부는 별도로 결정한다. 기존 계약을 활용하거나 필요한 정본을 관리하도록 선택하며, 검색·관계 분석이 필요할 때 Graphify를 추가한다. 기획·디자인·설계·스키마를 고정 템플릿으로 생성하지 않는다. 유지할 사실과 소비자가 있는 문서만 제안한다. 프로젝트의 기존 PR·승인·검증 체계가 충분하면 재사용하고, 아래 자체 도구는 부족한 관리 기능을 보완할 때 선택한다.
-
-```mermaid
-flowchart LR
-    A[기존 계약과 영향 조사] --> B[명세 후보·수용 기준·검사 계획]
-    B --> C[사용자의 구체적 변경 승인]
-    C --> D[승인 입력 해시 기록]
-    D --> E[승인된 목표 구현 및 프로젝트 규칙에 따른 정본 반영]
-    E --> F[범위·명세 일치 검사와 자동·수동 검증]
-    F --> G[기준별 명세·코드·테스트 대조]
-    G --> H[완료 기록]
+```text
++-----------------------------------------------------------------------------+
+|                        SDD 3-Party Authority Model                          |
++-----------------------------------------------------------------------------+
+|                                                                             |
+|  [1] Human (HITL)                 [2] Python Controller (Deterministic)     |
+|  - 최종 비즈니스 의도 결정        - 모든 파일 쓰기 독점 (원자적 교체)       |
+|  - 미결 질문 답변 (answer)        - 상태 전이·예산·잠금 강제 (workflow.py)  |
+|  - 정확한 변경 승인 (approve)     - 경로 5분류 차단 (write_guard.py)        |
+|  - 외부 기준선 승격 (promote)     - 해시/스냅샷/요약 바인딩 검증 (sdd.py)   |
+|             |                                     ^                         |
+|             | (명시적 토큰 + ID + 근거)            | (읽기 전용 JSON 응답)   |
+|             v                                     |                         |
+|  +-----------------------------------------------------------------------+  |
+|  | [3] AI Workers (Read-Only, Isolated Contexts)                         |  |
+|  |  - Plan Worker       : 스펙 조사, 질문 생성, 후보 JSON/구현 범위 제안 |  |
+|  |  - Content Reviewer  : 독립 읽기 전용 — 규칙 소유권·중복 사전 감사    |  |
+|  |  - Verif. Reviewer   : 독립 읽기 전용 — 보호 테스트 수정 약화 감시    |  |
+|  |  - Implement Worker  : 승인 범위 내 코드/일반 테스트 수정안 제출      |  |
+|  |  - Repair Worker     : 실패 체크/리뷰에 대한 최소 보정 또는 중단      |  |
+|  |  - Batch Reviewer    : 독립 읽기 전용 — 스펙·코드·원본 테스트 대조    |  |
+|  +-----------------------------------------------------------------------+  |
+|  * AI 워커는 직접 파일을 쓰거나, 승인하거나, 다음 단계를 선택할 수 없다.     |
++-----------------------------------------------------------------------------+
 ```
 
-| 구성 | 책임 |
+### 핵심 불변식 6가지
+1. **단일 진실 원천(SSOT):** 서비스 규칙의 정본은 구조화 JSON(`specs/*.json`, `sdd-ir/1`)이며, Markdown(`docs/*.md`)은 사람이 읽는 파생 산출물일 뿐 규칙 입력이 아니다.
+2. **읽기 전용 AI / 쓰기 독점 Python:** 모든 AI 워커는 읽기 전용 JSON 수정안만 반환하고, 실제 디스크 반영은 Python 컨트롤러가 해시·경로·구문을 검증한 뒤 수행한다.
+3. **해시·스냅샷 전 구간 바인딩:** 제안, 승인, 설치, 구현, 검사, 독립 리뷰, 완료의 모든 경계에서 프로젝트 스냅샷과 승인 바인딩 해시를 재검증한다. 중간에 파일이 바뀌면 즉시 무효화된다.
+4. **디스크 불신 원칙 (A1):** `user-baseline` 또는 `external-manifest`가 활성화된 프로젝트에서는 디스크의 스펙/설정 파일 자체를 승인된 원본으로 믿지 않고, 프로젝트 외부 기준선과 대조한다.
+5. **시험지·공용 코드 격리 (A3 + B2-1):** 구현·수리 AI는 보호 검증 자산(`cases.json`, `adapter.py`, `evidence_files`, manifest 보호 테스트)과 공용 읽기 전용 파일(`shared_dependencies`)을 절대 수정할 수 없다.
+6. **기계적 검증과 인간 판단의 분리:** Python은 구조·버전·범위·해시 일치를 100% 강제하고, 비즈니스 의미의 정당성 결정은 사람(HITL)과 독립 리뷰에 남긴다.
+
+---
+
+## 2. 전체 요청 수명주기 상태 머신 (`workflow.py` + `workflow_graph.py`)
+
+요청 실행은 로컬 LangGraph(`workflow_graph.py`, 요청별 SQLite 체크포인트 `.sdd/runtime/workflows/<id>/graph.sqlite3`)가 허용 목록 기반 조건부 전이로 제어한다. 사용자 입력 대기(`awaiting_*`)는 상주 프로세스 없이 `interrupt()`로 안전하게 멈추며, 재개 시 반드시 SDD 정본 기록을 재검증한다.
+
+```text
+  [start] ---> trust_baseline 검증 + policy_hash 고정
+     |
+     v
+  (planning) <-------------------------------------------------------------+
+     |                                                                     |
+     |-- 미결 정책 질문 존재 --------> [awaiting_decision] --(answer)------+
+     |-- 신규 소유자/부트스트랩 -----> [awaiting_registration]             |
+     |                                    |--(approve)--> (registering) ---+
+     |                                    `--(--setup-codex)--> [setup_complete]
+     |-- 스펙/검증/고위험 변경 ------> [awaiting_approval]                 |
+     |                                 (approval-summary.md 해시 핀)       |
+     |                                    `--(approve: <doc>:<cid>)        |
+     |                                           |                         |
+     `-- 기존 스펙 내 저위험 구현 ---------------+                         |
+                                                 v                         |
+                                          (establishing)                   |
+                                          - record-approval (--expected-binding)
+                                          - 승인 JSON/Markdown/Python/A3 설치
+                                          - installation_receipt 기록      |
+                                                 |                         |
+                             +-------------------+-------------------+     |
+                             | (구현 파일 있음)     (구현 파일 없음) |     |
+                             v                                       |     |
+                       (implementing)                                |     |
+                       |-- needs_decision ---------------------------+     |
+                       |-- edits 적용 (배치 전체 검증 후 원자 교체)  |     |
+                       `-- verification_only (편집 0건)              |     |
+                             |                                       |     |
+                             +-------------------+-------------------+     |
+                                                 v                         |
+                                            (verifying) <------------+     |
+                                            - sdd.py verify --run    |     |
+                                            - shared consumer checks |     |
+                                            |-- 체크 실패 ---------> (repairing)
+                                            |   - edits 제출 --------+     |
+                                            |   - needs_decision -> [LOCK] +
+                                            |-- 수동 기준 미완료 --> [awaiting_manual]
+                                            |                        --(manual)--> (verifying)
+                                            `-- 모두 통과                  |
+                                                 |                         |
+                                                 v                         |
+                                            (reviewing)                    |
+                                            - request-review (원본/이전본) |
+                                            - 독립 read-only 리뷰어        |
+                                            |-- changes_required -> (repairing)
+                                            `-- pass                       |
+                                                 |                         |
+                                                 v                         |
+                                            (completing)                   |
+                                            |-- 추가 확인 필요 -> [awaiting_completion]
+                                            `-- sdd.py complete (snapshot+binding 고정)
+                                                 |
+                                                 v
+                                            [completed]
+                                            (선택: trust_baseline.py promote)
+
+  * 어느 단계에서든 무결성 오류/우회/예산 소진 발생 --> [blocked]
+    (원인 점검 후 명시적 resume 또는 새 요청 시작; 정책 변경 시 기존 요청 재사용 불가)
+```
+
+| 단계 | 수행 주체 | 허용 쓰기 | 핵심 게이트 |
+|---|---|---|---|
+| `planning` | Plan AI + Content/Verif Reviewer | `.sdd/changes/<id>/` 후보만 | 전 스펙 구체적 JSON Pointer 인용, 소유권·검증 사전 리뷰 |
+| `awaiting_approval` | Human (HITL) | 없음 (대기) | `approval-summary.md` SHA-256 + 재렌더 일치, `<doc_id>:<change_id>` |
+| `establishing` | Python (`sdd.py`) | 승인된 정본·생성물·A3 대상 | 준비 시점 원본 해시 재확인, 동시 외부 편집 시 거부 |
+| `implementing` | Implement AI → Python 적용 | 승인된 `managed_code`만 | 5분류 쓰기 가드, 원본 SHA-256 일치, 구문 검증, 0쓰기 원자 배치 |
+| `verifying` | Python (`sdd.py verify --run`) | 없음 (`files_unchanged` 검사) | `sdd-ir:*` + 등록 검사 + `shared_dependencies` 필수 검사 강제 |
+| `reviewing` | 독립 Read-Only Reviewer | 없음 | 해시 검증 원문 + `prior_tests` + `prior_implementation` + `criteria_results` + `generated_views_verification` |
+| `completing` | Python (`sdd.py complete`) | `.sdd/runtime/<id>.json` 종결 | 최종 스냅샷·승인 바인딩·보호 입력 해시·정책 지문 영구 봉인 |
+
+---
+
+## 3. 5단계 통합 쓰기 가드 (`write_guard.py`) 및 직접편집 차단 (`codex_write_hook.py`)
+
+경로 분류가 모듈마다 다르면 우회 구멍이 생긴다. `scripts/write_guard.py`는 직접편집 훅, 계획, 구현, 수리 **4개 진입점 전체가 공유하는 단일 분류 엔진**이다.
+
+```text
+  Raw Path (e.g. "src/../tests/cases.json", "SRC/ADAPTER.PY", "Move to: src/x.py")
+       |
+       v
+  [1] Boundary & Alias Normalization
+      - 프로젝트 루트 탈출 차단 (lexical + resolved 이중 검사)
+      - 말단 및 중간 디렉터리 심볼릭 링크 전부 차단
+      - Windows 대소문자 정규화 (casefold)
+       |
+       v
+  [2] Priority Classification (위에서 아래로 우선 적용)
+      1) dotfile / AGENTS.md / 정본 / 생성물 / 운영제어 --> canonical_or_control
+      2) cases / adapter / evidence_files / manifest 보호 -> verification_protected
+      3) .sdd/config.json shared_dependencies[] ----------> shared_readonly (code glob보다 우선!)
+      4) 등록된 doc['code'] / doc['tests'] glob ----------> managed_code
+      5) 그 외 -------------------------------------------> unmanaged
+```
+
+| 경로 분류 | Codex 직접 `apply_patch` 훅 | 계획·구현·수리 쓰기 | A3 `verification_candidates` |
+|---|---|---|---|
+| `canonical_or_control` (정본·생성물·`.sdd/*`·`AGENTS.md`) | **차단** | **차단** | **차단** |
+| `verification_protected` (`cases`/`adapter`/`evidence_files`/manifest) | **차단** | **차단** | **허용 (A3 3중 관문)** |
+| `shared_readonly` (`shared_dependencies`) | **차단** | **차단** | **차단** |
+| `managed_code` (일반 등록 코드·테스트) | **차단** | **승인 범위 내 허용** | **차단** |
+| `unmanaged` (미관리 로컬 메모 등) | 허용*(단, manifest 오류 시 fail-closed 차단)* | **차단** | **차단** |
+
+- **신뢰 문맥 전파:** `--setup-codex`로 `.codex/hooks.json`을 등록할 때 `--trust-mode`, `--trust-manifest`, `--baselines-dir`, `--project-id` 인자가 훅 실행 명령에 함께 전파된다. 필수 manifest가 누락·손상·타 프로젝트 불일치 상태면 `unmanaged` 파일까지 모두 차단(fail-closed)한다.
+- **로컬 훅의 명시적 경계:** `codex_write_hook.py`는 Codex의 `PreToolUse / apply_patch`만 제어한다. 셸 리다이렉션, 외부 IDE 편집, 타 호스트 직접 쓰기는 로컬 훅 범위 밖이며 별도 호스트 어댑터 또는 CI 게이트에서 강제해야 한다.
+
+---
+
+## 4. 외부·사용자 신뢰 기준선 메커니즘 (A1 — `trust_baseline.py`)
+
+프로젝트 내부의 `.sdd/config.json`이나 `specs/*.json`만 읽으면 누군가 디스크의 스펙과 설정을 함께 고쳐 검사를 무력화할 수 있다. `trust_baseline.py`는 기준선 해시를 **프로젝트 바깥**에 분리 보관한다.
+
+```text
+  프로젝트 외부 기준선 (project root 바깥 필수)
+  |-- user-baseline (T1-local) : ~/.sdd/baselines/<project-id>.json
+  `-- external-manifest        : CI/읽기전용 경로의 외부 manifest JSON
+                |
+                v  (매 workflow.start / checked / prepare / record-approval / complete 검증)
+  +-------------------------------------------------------------------+
+  | 대조 항목: config_sha256 + 모든 정본 문서 해시 + 보호 검증 입력 해시 |
+  +-------------------------------------------------------------------+
+     |-- 디스크 스펙/설정 임의 수정 --------> 즉시 차단 (Trusted baseline mismatch)
+     |-- .sdd/config.json에 trust_mode 삽입 -> 즉시 차단 (내부 다운그레이드 금지)
+     `-- 일치 ------------------------------> 워크플로 진행
+                                                   |
+                                      (승인 설치 완료 시)
+                                      workflow.py는 기준선을 절대 수정하지 않고
+                                      `installation_receipt.target_digest`만 기록
+                                                   |
+                                                   v
+                             사람이 별도 CLI 실행:
+                             trust_baseline.py promote --from-change <id> --expect-target <digest>
+                               |-- user-baseline     : 기준선 승격 완료 -> 다음 요청 시작 가능
+                               `-- external-manifest : 로컬 promote 차단 (외부 CI/시스템만 갱신)
+```
+
+---
+
+## 5. 충돌 해결 및 결정 잠금 메커니즘 (A2 — `required_decision` & JSON Pointer)
+
+구현이나 검증 도중 스펙과 코드·테스트가 충돌하거나 정책이 불분명하면, AI가 임의로 정책을 추측해 진행하지 못하도록 **영구 잠금**과 **구체적 인용 규칙**을 강제한다.
+
+```text
+  [1] 사전 인용 게이트 (preflight / answer_resolution)
+      - JSON 스펙 인용 시 pointer=""(빈 포인터) ---> 차단
+      - 범위 초과 포인터 (/rules/9 등) -------------> 차단 + 유효 범위 안내 (rules count=N, valid indices=0..N-1)
+      - 비-JSON(Markdown) 스펙 --------------------> pointer="" 유지
+
+  [2] 영구 결정 잠금 (required_decision)
+      check/review/chat repair --(needs_decision, edits=[])--> run.json에 `required_decision` 기록
+                                                                       |
+                +------------------------------------------------------+
+                | (다음 planning 호출에서 AI 응답 판별)
+                |-- status가 plan / registration / edits 포함 --> 즉시 [blocked] (재시도 기회 부여 안 함!)
+                |-- 질문 형식 오류 (옵션 4개 등) ----------------> 잠금 유지한 채 max_plans 한도 내 재시도
+                `-- 유효한 질문 (2~3개 선택지) -----------------> [awaiting_decision]
+                                                                       |
+                        |-- 사용자 `defer`(보류) 또는 일부 미응답 ----> 잠금 유지, 구현 차단
+                        `-- 연결된 모든 question_ids 해결(settled) ---> 잠금 해제 -> planning 재진입
+```
+
+- **기본 예산 (`assets/workflow-defaults.json`):** `max_plans=3`, `max_question_rounds=8`, `max_repairs=1`, 질문 1회 최대 3문항(문항당 2~3개 결과별 선택지 + 자유입력/`defer`). 한도 소진 후 `resume`을 호출해도 소모된 예산과 `required_decision` 잠금은 초기화되지 않는다.
+
+---
+
+## 6. 문서별 승인 단위 및 결정론적 `approval-summary.md` (B3-1)
+
+다중 스펙 프로젝트에서 서로 다른 두 문서가 동일한 구조 변경을 포함할 때 1개 ID로 동시 승인되는 오승인과, AI가 임의로 요약문을 축약·누락하는 위험을 동시에 차단한다.
+
+```text
+  old['structured_baselines'] (변경 전 불변 스냅샷)
+         +
+  후보 JSON (specs/*.json drafts)
+         |
+         v
+  spec_changes.compare() ---> 문서별 구조 델타(added/removed/changed) + change_id
+         |
+         v
+  approval-view.json -------> Python 결정론적 렌더러 (v1, AI 개입 0%)
+                                 |
+                                 v
+                              approval-summary.md
+                              - 문서별 추가/삭제/수정 건수 + 대기/기승인 구분
+                              - 표시 번호 S-n / V-n (읽기 전용) + 정규 ID (<doc_id>:<change_id>)
+                              - 값 생략 없음 (내부 백틱 길이에 맞춘 동적 코드 펜스)
+                              - 구조 변경 0건인 루트 title 수정도 raw unified diff 노출
+                                 |
+                                 v
+  awaiting_approval 토큰에 summary_file + summary_sha256 + proposal_binding 고정
+         |
+         v
+  approve(--accept-change ...) 검증:
+   1. approval-summary.md 존재 + SHA-256 일치 + approval-view.json 재렌더 바이트 일치 확인
+   2. 표시 번호(S-1, V-1), 미등록 문서 ID, 혼용 중복(bare + scoped) 즉시 거부
+   3. bare <change_id>는 전체 계획(기승인+미승인 포함)에서 정확히 1개 문서에만 유일할 때만 허용
+   4. 대기 중인 모든 (doc_id, change_id) 쌍과 정확히 일치할 때만 설치 진행
+```
+
+---
+
+## 7. 보호 검증 입력 3중 관문 (A3) vs 공용 읽기 전용 `shared_dependencies` (B2-1)
+
+두 영역 모두 구현·수리 AI의 쓰기를 차단하지만, **정당한 변경 허용 여부**에서 명확히 구분된다.
+
+```text
+  [A3: verification_protected]                    [B2-1: shared_readonly]
+  대상: cases, adapter, evidence_files,           대상: .sdd/config.json의
+        manifest 보호 테스트                            shared_dependencies[]
+                                                        (예: src/shared_money.py)
+  - 구현/수리 쓰기: 차단 (혼입 시 0쓰기)          - 구현/수리 쓰기: 차단 (code glob보다 우선, 0쓰기)
+  - A3 후보 경로  : 허용 (아래 3중 관문)          - A3 후보 경로  : 차단 (공용 코드 우회 수정 불가)
+      1) verification_candidates[] 제출           - 영향 확장     : impact()가 consumers + 전이 의존 문서 확장
+      2) 독립 verification_review `pass`          - 강제 검사     : 선언된 checks[]를 verify --run에 강제 추가
+      3) 별도 --accept-verification <id>          - 바인딩·증거   : 승인/완료 해시 핀(외부 수정/삭제 시 승인 무효),
+      -> 설치 전/후 해시를 승인·완료에 고정                         prepare 시 Git-ignore 차단 & 원문 baseline 캡처
+      -> 사후 변조 시 completion_current=False    - 수정 필요 시  : AI는 편집 0건 needs_decision으로 중단 -> 사람 직접 처리
+```
+
+---
+
+## 8. 4층 스펙 오류 차단 체계 (`sdd-ir/1` + 감사 + 검증)
+
+의도적 또는 우발적 스펙 결함은 구현이나 완료에 도달하기 전 4개 층위에서 순차적으로 걸러진다.
+
+```text
+  스펙 후보 제출
+     |
+     +--> [Layer 1: IR 정적 검증 — spec_ir.py]
+     |     단위/타입 불일치(seat vs 무단위), 규칙 순환 의존성, 미선언 입력·규칙 참조,
+     |     중복 키, NaN/Infinity 상수, 미지원 연산자 --> 승인 전 즉시 차단
+     |
+     +--> [Layer 2: 내용 소유권·중복 감사 — spec_content.py + workflow_content_review.py]
+     |     동일 컬렉션 중복 규칙, 참조 순환, 잘못된 소유권 카테고리 혼입
+     |     (예: workflow 지침을 behavior 스펙에 삽입) --> 승인 전 즉시 차단
+     |
+     +--> [Layer 3: 보존·지식·근거 무결성 — spec_changes.py + sdd.py record-approval]
+     |     기존 규칙 몰래 삭제(--accept-change 누락), 실행 규칙에 영향 주는
+     |     미해결 open_question/concept 방치, 로컬 근거 파일 sha256/발췌 불일치 --> 설치 전 차단
+     |
+     `--> [Layer 4: 실행 일치성·독립 리뷰 — spec_integration.py + verify --run + codex_review.py]
+           승인된 스펙이 고정 케이스/어댑터/구현과 모순(예: >= 를 > 로 변경),
+           검사 중 파일 변조(files_unchanged_during_checks=false),
+           수동 증빙 누락 또는 독립 리뷰 지적사항 --> 완료 차단 + A2 결정 잠금
+```
+
+---
+
+## 9. 파일·디렉터리 데이터 흐름 및 핵심 모듈 맵
+
+```text
+<managed-project>/
+|-- specs/
+|   `-- booking.json               # [정본] sdd-ir/1 구조화 규칙 + 지식 + 근거
+|-- docs/
+|   `-- booking.md                 # [파생] 사람용 생성 Markdown (규칙 입력 아님)
+|-- src/
+|   |-- policy_generated.py        # [파생] 생성 Python 정책 모듈 (기계 검증 대상)
+|   |-- adapter.py                 # [A3 보호] 실제 서비스 관측 어댑터
+|   |-- shared_constants.py        # [B2-1 읽기전용] shared_dependencies 등록 공용 파일
+|   `-- service.py                 # [관리 코드] 승인 범위 내 구현·수리 대상
+|-- tests/
+|   |-- cases.json                 # [A3 보호] 고정 독립 테스트 케이스
+|   `-- test_service.py            # [관리 테스트] 등록 단위 테스트
+|-- .codex/
+|   `-- hooks.json                 # [제어] Codex PreToolUse(apply_patch) 훅 설정
+`-- .sdd/
+    |-- config.json                # [제어] 문서·검사·shared_dependencies·workflow 규칙
+    |-- freshness.json             # [제어] 정본 최신성 감시 루트
+    |-- changes/<id>/              # [임시 후보] proposal/plan/candidate/preview/verification.json
+    `-- runtime/
+        |-- <id>.json              # [핵심 상태] 승인 바인딩, baseline, verification, review, closure
+        |-- manual/                # [수동 증빙] 스냅샷·바인딩에 결합된 수동 점검 근거
+        `-- workflows/<id>/        # [워크플로 상태]
+            |-- run.json           #   phase, policy_hash, required_decision, interaction 토큰
+            |-- graph.sqlite3      #   LangGraph 체크포인트 (라우팅 메타데이터)
+            |-- approval-view.json #   승인 원본 데이터
+            |-- approval-summary.md#   Python 생성 결정론적 승인 요약 (해시 핀)
+            `-- calls/ & commands/ #   워커 입출력·명령 실행 원본 감사 로그
+
+~/.sdd/baselines/<project-id>.json # [프로젝트 외부] T1-local user-baseline 기준선
+```
+
+### 주요 스크립트 책임표 (`skills/spec-guided-development/scripts/`)
+
+| 모듈 | 핵심 책임 |
 |---|---|
-| SKILL.md | 자연어 요청 분류, 미결정 사항 질문, 승인 재사용, 의미적 영향 조사 |
-| 프로젝트의 정본 문서 | 현재 승인된 목표 계약. 구현 완료 여부와 구별 |
-| .sdd/config.json | 실제 정본 소유권, 선언된 의존성, 코드·테스트 경로와 실행 명령 |
-| 변경 제안·후보·계획 | 승인할 구체적 내용과 영향 문서별 수용·회귀 기준 |
-| scripts/sdd.py | 승인 입력 결합, 변경 범위 검사, 기준별 검사 실행, 상태 전환 |
-| scripts/freshness.py | 폴더 내용 대표 해시 발행, 채팅별 확인, 수정 중 표시, 누락 복구 |
-| .sdd/freshness.json | 프로젝트에서 선택한 정본 파일·폴더 및 제외 패턴 |
-| .sdd/runtime/freshness/ | 발행 해시, 채팅별 읽은 해시, 수정 중 표시, 색인 연결 기록. 구현 검증 지문에서 제외 |
-| Graphify 스킬·패키지 | 선택한 정본의 검색·관계 탐색. 추론 관계와 근거를 보존하는 파생 색인 |
-| .sdd/runtime/ | 승인·검사·리뷰·종결 기록. 공유 감사가 필요하면 프로젝트에서 보존 |
-| Git | 파일 변경 이력과 협업 |
+| `workflow.py` · `workflow_graph.py` | 전체 수명주기 오케스트레이션, LangGraph 상태 전이, A2 잠금, B3-1 승인·요약 핀 |
+| `sdd.py` | 설정/인벤토리/영향 분석, `prepare`·`record-approval`·`verify`·`request-review`·`record-review`·`complete` |
+| `write_guard.py` | 5단계 통합 경로 분류 및 심볼릭 링크·대소문자·경로 탈출 차단 |
+| `trust_baseline.py` | 외부/사용자 기준선 검증(`verify`), 초기화(`init --confirm`), 명시적 승격(`promote`) |
+| `spec_ir.py` · `spec_artifacts.py` · `spec_changes.py` | `sdd-ir/1` 문법·타입·단위 검사, Markdown/Python 생성, 보존 기준 대비 구조 델타 계산 |
+| `spec_integration.py` · `spec_content.py` | 구조화 문서 설치, A3 보호 검증 입력 집계·설치, 내용 중복·참조 감사 |
+| `pipeline.py` · `codex_review.py` | 구현/수리 배치 검증·원자 교체, 독립 읽기 전용 리뷰 디스패치 |
+| `workflow_worker.py` · `workflow_chat.py` | 엄격 JSON Schema 기반 워커/채팅 핸드오프 계약 |
+| `codex_write_hook.py` · `hooks.py` · `freshness.py` | Codex 직접패치 차단 훅, 최신성 스캔·발행·읽음 영수증 |
 
-자체 도구의 변경은 proposed에서 approved로 진행한다. pause는 진행을 보류하고 검사·리뷰 준비 상태를 지운다. resume은 승인 입력을 다시 확인한다. complete는 현재 자동 검사, 필요한 수동 검증 근거와 대조 리뷰가 모두 있어야 가능하다. discard는 파일을 되돌리지 않고 변경 기록을 종결한다. completed/discarded 기록은 재사용하지 않는다.
+> **운영 주의사항 (Python 검사 설정):** `.sdd/config.json`에 Python 검사 명령을 등록할 때는 `verify --run` 도중 `__pycache__/*.pyc`가 생성되어 `files_unchanged_during_checks=false`로 차단되지 않도록 `["python", "-B", ...]` 옵션을 사용하거나 `.gitignore`에 `__pycache__/`를 포함해야 한다.
 
-승인은 제안뿐 아니라 후보 문서, 계획, 미변경 정본 문맥과 설정에 결합된다. 검증은 정본이 승인 후보와 같은지, prepare 이후 변경 경로가 계획 범위에 속하는지, 선언된 영향 문서가 기준에 연결됐는지를 확인한다. 입력 변경은 승인을, 구현 변경은 검사와 리뷰를 무효화한다. 공유 정본의 최신성 해시는 이 승인 해시와 별개다.
+---
 
-최신성 확인은 상주 프로세스 없이 동작한다. 수정 시작 시 해당 채팅의 표시를 기록하고, 종료 시 정본 경로·내용의 해시를 발행한다. 다른 채팅은 응답 전 발행 해시를 확인하고 달라지면 정본을 다시 읽는다. 수정 중에도 읽기는 허용하며 그 내용은 잠정 상태로 구분한다. 재개 및 명세 의존 구현 전 audit으로 누락된 발행을 복구한다. 에이전트가 호출하지 않는 경우 자동 실행은 보장하지 않는다.
+## 10. 기계적 보증 범위 vs 구조적 한계
 
-Graphify는 그래프 모드의 외부 의존성이다. setup_graphify.py는 지정된 가상환경에 패키지와 공식 스킬·참조 파일을 준비하며 전역 훅이나 서버를 설치하지 않는다. 문서의 의미적 추출은 현재 에이전트가 담당한다. 그래프 생성 후 사용한 정본 해시와 출력 해시를 기록해 오래된 색인을 구별한다. 색인 내용의 정확성은 원문 근거와 대조한다.
-
-이 도구는 실제 사람의 승인을 인증하지 않으며 의미적 의존성, 테스트의 충분성, 에이전트의 자동 호출을 증명하지 않는다. 겹치는 구현·검증 작업을 조정하고 등록된 파일·검사 범위의 한계를 고려해야 한다. 새 정본 등록 및 소유권 이동은 인덱스와 참조를 함께 정리한다. 수동 검증은 승인된 절차를 실제 수행한 뒤 검토자·결과·근거 파일을 기록하며, 승인과 파일 상태에 결합한다. 근거가 없거나 실패·변경되면 완료할 수 없다. 완료 후 근거 삭제·변경도 최신성 판단에 반영한다.
-
-정본은 프로젝트의 브랜치·병합 규칙에 맞춰 반영한다. 코드는 승인된 목표를 따라 구현하고, 자체 helper 검증 시에는 정본과 승인 후보가 일치해야 한다. 후보 문서를 코드 구현 전에 정본으로 덮어쓰는 순서는 강제하지 않는다.
-
-구현 지문은 현재 존재하는 파일로 계산하므로 삭제를 staging해도 동일한 상태다. `.sdd/changes/`의 문서 자료는 별도 변경안 작성용이며 등록된 코드·테스트·정본은 제외하지 않는다. 임시 입력은 지원되는 문서 형식으로 제한하고 등록된 코드·테스트와 겹치면 거부한다. 완료 결과는 정리 검토 대상만 반환하며 삭제 권한을 부여하지 않는다.
-
-Graphify 설치와 버전 변경은 그래프 모드 선택과 별도로 명시적 동의를 받는다. 설치 대상·버전·목적·다운로드를 먼저 고지하며 기존 호환 설치는 재사용한다. 설치 스크립트의 승인 근거 인수는 누락된 호출을 거부하지만 사용자 동의 자체를 인증하지 않는다.
+| 구분 | SDD가 보장하는 것 (기계적 강제) | SDD가 단독으로 보장할 수 없는 것 (외부/인간 경계) |
+|---|---|---|
+| **스펙·승인** | 승인 없는 스펙·코드 변경 차단, 요약 변조 차단, 다중 문서 오승인 차단, 미해결 질문·오래된 근거 차단 | 사람이 비즈니스 의도 자체가 틀린 스펙과 테스트를 모두 직접 확인하고 승인하는 오판 |
+| **실행·쓰기** | 워크플로 내부 AI의 보호 테스트·공용 파일·정본 쓰기 0건 차단, 검사 중 파일 변조 검출 | 로컬 셸 리다이렉션, 외부 IDE 수동 편집, 훅 미연결 타 호스트의 직접 파일 수정 (→ CI 게이트 필요) |
+| **검증·리뷰** | 고정 케이스·등록 검사·공용 consumer 검사 강제 실행, 스냅샷·바인딩 일치 독립 리뷰 요구 | 테스트 케이스 자체가 다루지 않은 미정의 엣지 케이스, 프로그램 전체의 수학적 동치성 증명 |

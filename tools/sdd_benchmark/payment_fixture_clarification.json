@@ -1,0 +1,7 @@
+{
+  "stage": 8,
+  "decision": "failed-purchase-clock",
+  "reference": "benchmark:payment:stage8:fixture-clarification",
+  "statement": "Advance the stored wallet day on a well-formed purchase rejected for insufficient cash. Persist only expiration and the new day. Reject a following operation whose day is earlier. Malformed inputs leave the state unchanged.",
+  "basis": "The original fixture specifies expiration on a failed attempt but never tests a following request between the last successful day and the failed purchase day. This clarification makes that benchmark case reproducible."
+}
