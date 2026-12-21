@@ -1,7 +1,7 @@
 {
   "name": "roy-skills-marketplace",
   "metadata": {
-    "description": "Roy Skills Custom Marketplace including e2e_test and refresh_architecture",
+    "description": "Roy Skills marketplace for reusable engineering skills",
     "version": "3.0.1"
   },
   "owner": {
@@ -11,9 +11,15 @@
   "plugins": [
     {
       "name": "roy-skills",
-      "description": "Custom skills library including e2e_test and refresh_architecture",
+      "description": "Reusable engineering skills including testing, architecture, incident analysis, and spec-guided development",
       "category": "Testing & Quality",
-      "keywords": ["testing", "architecture", "e2e", "workflow", "automation"],
+      "keywords": [
+        "testing",
+        "architecture",
+        "e2e",
+        "workflow",
+        "automation"
+      ],
       "version": "3.0.1",
       "source": "./",
       "author": {

@@ -1,53 +1,7 @@
-# Installing Skills for Codex
+# Codex 설치
 
-Enable ai-skills in Codex via native skill discovery. Just clone and symlink.
+[공용 스킬 설치 안내](../docs/plugin-packaging/INSTALL.md)에 따라 `skill-distribution` 브랜치를 복제하고, 사용할 스킬을 `$CODEX_HOME/skills/`에 등록합니다. 기본 경로는 `~/.codex/skills/`입니다. 절차에는 macOS, Linux, Windows 명령이 포함됩니다.
 
-## Prerequisites
+등록 후 Codex를 다시 시작하고 스킬 목록에서 `spec-guided-development` 등을 확인합니다.
 
-- Git
-
-## Installation
-
-1. **Clone the ai-skills repository:**
-   ```bash
-   git clone https://github.com/starguide0/ai-skills.git ~/.codex/ai-skills
-   ```
-
-2. **Create the skills symlink:**
-   ```bash
-   mkdir -p ~/.agents/skills
-   ln -s ~/.codex/ai-skills/e2e_test ~/.agents/skills/e2e_test
-   # Add other skills like `refresh_architecture` here if needed by duplicating the symlink command
-   ```
-
-   **Windows (PowerShell):**
-   ```powershell
-   New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.agents\skills"
-   cmd /c mklink /J "$env:USERPROFILE\.agents\skills\e2e_test" "$env:USERPROFILE\.codex\ai-skills\e2e_test"
-   ```
-
-3. **Restart Codex** (quit and relaunch the CLI) to discover the skills.
-
-## Verify
-
-```bash
-ls -la ~/.agents/skills/e2e_test
-```
-
-You should see a symlink (or junction on Windows) pointing to your ai-skills e2e_test directory.
-
-## Updating
-
-```bash
-cd ~/.codex/ai-skills && git pull
-```
-
-Skills update instantly through the symlink.
-
-## Uninstalling
-
-```bash
-rm ~/.agents/skills/e2e_test
-```
-
-Optionally delete the clone: `rm -rf ~/.codex/ai-skills`.
+[Codex 스킬 공식 문서](https://developers.openai.com/codex/skills)

@@ -179,12 +179,12 @@ LLM이 에러를 인지하면 `status`를 `FAILED`로 변경하고 `error_reason
 리소스 로딩 전에 `test-init` 스킬을 먼저 호출하여 workspace를 검증합니다.
 
 ```
-1. test-init 호출 → 폴더 구조 + 필수 파일 검증 + **런타임 종속성(Playwright CLI 등) 확인**
+1. test-init 호출 → 폴더 구조 + 필수 파일 검증 + **기존 런타임 읽기 전용 탐색(브라우저 준비는 해당 TC 실행 직전)**
 2. 결과 판정:
    READY      → 즉시 리소스 로딩 진행 (0.2)
-   CREATED    → 생성 내역 알림(Playwright 설치 내역 포함) 후 리소스 로딩 진행
+   CREATED    → 워크스페이스 생성 내역 알림 후 리소스 로딩 진행
    NEEDS_INPUT → 사용자 입력 처리 후 재검증
-   NOT_READY  → 파이프라인 중단 (Playwright 설치 실패 등), 수동 조치 요청
+   NOT_READY  → 필수 워크스페이스 오류로 중단. 브라우저 준비 실패는 ctx.browser.status로 별도 처리
 ```
 
 ### 0.1.5 Ticket Folder Resolution (필수 — 리소스 로딩 전에 실행)
@@ -399,8 +399,8 @@ ctx.CLAUDE_PROJECT_DIR = $CLAUDE_PROJECT_DIR  # 이후 모든 Python 도구 호�
 
 3. 판단 (Cache Invalidation Logic):
    - FE_STATE 일치 여부:
-     IF 일치 (State == State) → 로컬 미커밋 변경분까지 직전 실행과 동일(또는 변경 없음) → 기존 Playwright UI 스크립트(`.py`) 100% 안전 재사용.
-     IF 불일치 (State != State) → 커밋이든 로컬 수정이든 UI 코드가 변경됨 무효화(Stale) → Step 5 실행 시 LLM이 `agent-browser`를 통해 DOM 재분석 및 자산 업데이트 강제 진행.
+     IF 일치 (State == State) → 로컬 미커밋 변경분까지 직전 실행과 동일(또는 변경 없음) → 기존 UI 테스트 자산 재사용 후보. 런타임·설정·데이터 및 브라우저 준비 상태를 추가 확인.
+     IF 불일치 (State != State) → 커밋이든 로컬 수정이든 UI 코드가 변경됨 무효화(Stale) → Step 5 실행 시 준비된 브라우저 제공자로 DOM/상태를 확인하고 영향받는 테스트 자산을 갱신.
    - BE_STATE 일치 여부:
      IF 불일치 → 백엔드 로직/DB 스키마 변경 가능성 높음 → `{ticket}_data_mapping.json` 초기화 및 부분 재생성 지시.
 ```
@@ -840,7 +840,7 @@ FOR each TC in execution_plan:
         1. **노드 식별**: step.node에 해당하는 `device_type`과 `protocol`을 `affected_services`에서 조회.
         2. **실행기 선택**:
            - Protocol: HTTP/gRPC → `stimulus_executor.py` 호출
-           - Device: Browser → 플랫폼 **내장 브라우저 도구**(Native)를 사용하거나, `playwright_utils` 기반의 `.py` 스크립트 실행
+           - Device: Browser → 플랫폼 **내장 브라우저 도구**(Native)를 사용하거나, [선택적 브라우저 지원](references/browser-support.md)에 따라 준비된 Python/Node 테스트 실행
            - Device: Mobile/Robot → 해당 에이전트/시뮬레이터 프로토콜 호출
         3. **실행**:
            ```bash
@@ -858,16 +858,16 @@ FOR each TC in execution_plan:
   ━━━ Phase 3: Universal Browser Interaction (Native-First) ━━━
   (웹 UI 테스트 실행 및 자산 기록 시)
 
-  > **원칙**: 시각적 기록(Recording)이 중요할 때는 플랫폼의 내장 도구를 우선 사용하고, 성능이나 재실행 스크립트가 필요한 경우 Playwright CLI를 적극 활용합니다.
+  > **원칙**: references/browser-support.md의 제공자 선택을 따릅니다. 기존 TC의 Node/Python 러너를 우선 유지하고, 내장 도구는 동등한 검증을 제공하거나 추가 증거가 필요한 경우 사용합니다.
 
   1. **의도 기반 도구 선택**:
-     - **Native-First (Recording 필요 시)**: 시각적 증거(동영상/WebP)가 중요하거나 복잡한 인터랙션이 예상되는 경우, 플랫폼의 **내장 브라우저 제어 도구**(예: `browser_subagent`, `navigation_tool` 등)를 사용하여 시나리오를 직접 수행하십시오.
-     - **Playwright-Fallback (성능/스크립트 우선)**: 빠른 스크린샷 캡처나 이미 작성된 자동화 스크립트 실행이 필요한 경우 Playwright CLI를 생성하여 실행하십시오.
+     - **내장 도구 (동등한 검증 또는 추가 Recording 필요 시)**: 시각적 증거(동영상/WebP)가 중요하거나 복잡한 인터랙션이 예상되는 경우, 플랫폼의 **내장 브라우저 제어 도구**(예: `browser_subagent`, `navigation_tool` 등)를 사용하여 시나리오를 직접 수행하십시오.
+     - **프로젝트 Playwright (기존 자동 테스트 우선)**: 빠른 스크린샷 캡처나 이미 작성된 자동화 스크립트 실행이 필요한 경우 프로젝트의 기존 Node/Python 러너와 설정으로 실행하십시오.
   2. **자산 마이그레이션 및 영속성**:
      - 브라우저 작업 결과로 생성된 모든 스크린샷(PNG) 및 레코딩(WebP 등)은 반드시 `{ctx.ticket_folder}/reports/{version}/assets/` 폴더로 이동하여 보고서에서 유실되지 않도록 관리합니다.
      - 파일명 예시: `video_tc-1.1.webp`, `screenshot_tc-1.1.png`
   3. **재실행 및 에러 복구**:
-     - 실행 실패 시, 에이전트는 즉시 상황을 판단하여 **수리 모드(Repair Mode)**로 진입합니다. 이때 현재 환경에서 사용 가능한 최적의 도구를 다시 선택하여 성공할 때까지 재시도하십시오.
+     - 실패 원인을 환경 준비 오류와 제품 동작 실패로 구분합니다. 환경 복구는 원인이 확인되고 허용된 경우 한 번 수행한 뒤 재검증합니다. 계속 실패하면 해당 TC를 미검증으로 보고하고 독립적인 TC를 진행합니다. 제품 assertion 실패는 실패 결과를 보존하며 도구를 바꿔 PASS로 덮지 않습니다. 추가 재시도는 프로젝트의 명시적 정책을 따릅니다.
 
       > ⚠️ **validate_test_result.py Hook 통과 조건 (2가지 모두 필요)**
       > 1. partial_results/{TC_ID}.json 내 텍스트 증거 (HTTP 메서드+URL 또는 stimulus_executor 참조)
@@ -1067,7 +1067,7 @@ FOR each TC in execution_plan:
 | ----------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
 | `api_test`        | Server 노드 변경 시            | HTTP/gRPC 프로토콜로 요청 → 응답 검증                                                                     |
 | `db_verify`       | Repository/Entity 변경 시      | API 호출 전 SELECT 스냅샷 → API 호출 후 재조회 → Before/After 비교. 대상: ctx.test_types.db_verify_tables |
-| `web_ui_capture`  | FE_WEB (Browser) 노드 변경 시  | playwright_utils (Python)를 사용하여 `{ctx.ticket_folder}/screenshots/` 폴더에 결과 저장                  |
+| `web_ui_capture`  | FE_WEB (Browser) 노드 변경 시  | [선택적 브라우저 지원](references/browser-support.md)의 READY 제공자를 사용하여 `{ctx.ticket_folder}/screenshots/` 폴더에 결과 저장                  |
 | `node_simulation` | 이기종 노드(Robot/IoT) 변경 시 | 해당 기기 전용 프로토콜(MQTT 등) 또는 에이전트를 통해 명령 하달 및 상태 변화 확인.                        |
 | `event_verify`    | Kafka/MQ 변경 시               | 토픽 발행/소비 매칭 및 메시지 Payload 스키마 검증                                                         |
 
@@ -1301,3 +1301,7 @@ Read: {ctx.ticket_folder}/partial_results/_summary.json
 | **test-review-agent** | Step 6.5  | 보고서 의미적 검증 (커버리지, 근거 품질, 일관성, 누락) |
 | **test-post**         | Step 7    | 후처리 액션 (보고서 업로드, 이슈(IMS) 코멘트 등)       |
 | **test-evidence**     | 참조      | Pass/Fail 근거 작성 가이드                             |
+
+### 브라우저 TC 실행 전 확인
+
+브라우저가 필요한 TC에만 `references/browser-support.md`를 적용한다. ctx.browser.status가 READY가 아니면 해당 TC를 PASS로 처리하지 않는다. 준비 실패 사유를 partial result와 최종 보고서에 남기고, 의존성이 없는 비브라우저 TC는 계속한다.

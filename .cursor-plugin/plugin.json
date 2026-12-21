@@ -1,7 +1,7 @@
 {
-    "name": "roy-skills",
-    "displayName": "Roy Skills",
-    "description": "Custom skills library including e2e_test, refresh_architecture, playwright_utils, and incident",
-    "version": "2.3.5",
-    "skills": "./skills/"
+  "name": "roy-skills",
+  "displayName": "Roy Skills",
+  "description": "Reusable engineering skills including testing, architecture, incident analysis, and spec-guided development",
+  "version": "3.0.1",
+  "skills": "./skills/"
 }

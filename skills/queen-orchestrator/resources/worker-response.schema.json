@@ -1,0 +1,72 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "QueenWorkerResponse",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "role",
+    "summary",
+    "verified_facts",
+    "assumptions",
+    "missing_facts",
+    "changed_files",
+    "checks",
+    "open_issues"
+  ],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["OK", "NEED_INFO", "BLOCKED", "FAILED"]
+    },
+    "role": {
+      "type": "string",
+      "enum": ["analyst", "implementer", "reviewer"]
+    },
+    "summary": {
+      "type": "string",
+      "description": "1-2 concise factual sentences. No apologies, filler, or diagrams."
+    },
+    "verified_facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["claim", "evidence"],
+        "properties": {
+          "claim": { "type": "string" },
+          "evidence": {
+            "type": "string",
+            "description": "Exact file:line range or executed command output proving the claim."
+          }
+        }
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "missing_facts": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "changed_files": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "passed", "note"],
+      "properties": {
+        "command": { "type": "string" },
+        "passed": { "type": "boolean" },
+        "note": { "type": "string" }
+      }
+    },
+    "open_issues": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

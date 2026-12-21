@@ -44,7 +44,7 @@ Claude Code에서는 마켓플레이스를 등록하여 설치하거나 수동�
 # 1) 마켓플레이스 환경 추가
 /plugin marketplace add https://github.com/starguide0/ai-skills
 
-# 2) 플러그인 설치 (단일 구조로 통합된 roy-skills 팩키지로 설치)
+# 2) roy-skills 플러그인 설치
 /plugin install roy-skills@roy-skills-marketplace
 # 업데이트 시: /plugin update roy-skills
 ```
@@ -158,3 +158,7 @@ ln -s ~/project/skills/e2e_test ~/workspace/.claude/skills/e2e_test
 - **보안**: 비밀번호나 인증 토큰 등 민감 정보가 포함된 `auth_body` 데이터를 절대 파일(예: `partial_results/`)에 하드코딩하여 저장하면 안 됩니다.
 - **명령어 검증 (Zero-Trust)**: 스킬 내에서 파이썬이나 쉘 스크립트를 실행할 때는 반드시 그 결과를 확인(Exit code 및 STDOUT 확인)해야 하며, LLM이 결과를 임의로 예측(환각/Hallucination)하여 응답해서는 안 됩니다.
 - **Python 의존성**: 복잡한 논리 판단은 LLM 프롬프트가 아닌 가급적 `tools/` 내부의 Python 스크립트에 수학적/절차적 로직으로 위임해야 안전합니다.
+
+## 선택적 브라우저 의존성
+
+UI 테스트는 기존 Node/Python 러너 또는 허용된 내장 브라우저 도구를 사용합니다. 실행 환경이 부족할 때의 준비 절차와 실패 보고 기준은 [브라우저 지원](references/browser-support.md)을 따릅니다.

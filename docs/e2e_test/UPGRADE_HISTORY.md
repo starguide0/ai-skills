@@ -648,3 +648,7 @@ timeline
 ---
 
 _이 문서는 테스트 스킬의 아키텍처 결정을 이해하기 위한 교육 자료입니다. 실제 실행 방법은 [../README.md](../README.md)를, 상세 설계는 [ARCHITECTURE.md](ARCHITECTURE.md)를 참조하세요._
+
+## 2026-10-22: 선택적 브라우저 지원으로 통합
+
+과거 v6.8의 playwright_utils 독립 스킬 결정을 대체한다. 현재 사용 참조는 e2e_test에만 있어 내부 references/browser-support.md로 통합했다. 초기화의 Python Playwright 무조건 설치를 제거하고 TC 범위 확정 후 필요한 브라우저만 준비한다. Node/Python/허용된 내장 도구를 재사용하며 설치 실패는 UI 미검증으로 보고한다. Python 스크립트를 playwright test로 실행하던 잘못된 예시를 교정했다. 기존 전역 설치 사본은 이 저장소 변경으로 삭제되지 않으며 별도로 갱신해야 한다. 과거 결정 기록은 이력으로 유지한다.

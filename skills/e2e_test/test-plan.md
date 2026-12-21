@@ -437,7 +437,7 @@ ELSE (standalone 실행):
 > ⚠️ 이 단계를 건너뛰면 "우연히 맞는 결과"로 PASS 판정하는 오류가 발생한다.
 > 실제 사례: `service-out_order.event_reason`은 리피킹 사유 컬럼이지만, 컬럼명만 보고 dead letter 지표로 오인하여 잘못된 검증 수행.
 
-### Step 4.3: 사전조건 통합 (test-prereq 흡수)
+### Step 4.3: 사전조건 정의
 
 > **실행 순서**: 4.3-A/B (행위 조건 도출) → 4.3-C (tc_spec.json 생성) → 마크다운 시트 확정
 > tc_spec.json이 먼저 생성되어야 마크다운 셀에 `contract_ref` 형식이 정상 참조됨.

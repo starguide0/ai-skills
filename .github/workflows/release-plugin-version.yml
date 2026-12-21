@@ -18,6 +18,14 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
 
+      - name: Set up distribution tools
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Verify skill distribution
+        run: python tests/test_skill_distribution.py
+
       - name: Parse Version
         id: parse
         run: |
@@ -37,7 +45,7 @@ jobs:
           if [ -f ".claude-plugin/plugin.json" ]; then
             jq ".version = \"$VERSION\"" ".claude-plugin/plugin.json" > tmp.json && mv tmp.json ".claude-plugin/plugin.json"
           fi
-          
+
           # 2. .cursor-plugin/plugin.json
           if [ -f ".cursor-plugin/plugin.json" ]; then
             jq ".version = \"$VERSION\"" ".cursor-plugin/plugin.json" > tmp.json && mv tmp.json ".cursor-plugin/plugin.json"
@@ -46,7 +54,7 @@ jobs:
           # 3. marketplace.json
           MARKETPLACE=".claude-plugin/marketplace.json"
           if [ -f "$MARKETPLACE" ]; then
-            jq "(.plugins[] | select(.name == \"roy-skills\") | .version) = \"$VERSION\"" "$MARKETPLACE" > tmp.json && mv tmp.json "$MARKETPLACE"
+            jq ".metadata.version = \"$VERSION\" | (.plugins[] | select(.name == \"roy-skills\") | .version) = \"$VERSION\"" "$MARKETPLACE" > tmp.json && mv tmp.json "$MARKETPLACE"
           fi
 
       - name: Generate Skills changelogs
@@ -112,3 +120,17 @@ jobs:
               exit 1
             fi
           fi
+
+      - name: Publish install-only branch
+        run: |
+          set -euo pipefail
+          REF=refs/heads/skill-distribution
+          PARENT_ARGS=()
+          EXISTING=$(git ls-remote --heads origin "$REF")
+          if [[ -n "$EXISTING" ]]; then
+            git fetch --no-tags origin "$REF"
+            PARENT_ARGS=(--parent "$(git rev-parse FETCH_HEAD)")
+          fi
+
+          DISTRIBUTION=$(python tools/build_skill_distribution.py HEAD "${PARENT_ARGS[@]}")
+          git push origin "$DISTRIBUTION:$REF"

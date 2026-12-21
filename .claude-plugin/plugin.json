@@ -1,7 +1,7 @@
 {
   "name": "roy-skills",
-  "description": "Custom skills library including e2e_test, refresh_architecture, playwright_utils, and incident",
-  "version": "2.3.5",
+  "description": "Reusable engineering skills including testing, architecture, incident analysis, and spec-guided development",
+  "version": "3.0.1",
   "author": {
     "name": "Roy",
     "email": "sunglaeroh@gmail.com"
@@ -9,7 +9,17 @@
   "homepage": "https://github.com/starguide0/ai-skills",
   "repository": "https://github.com/starguide0/ai-skills",
   "license": "MIT",
-  "keywords": ["skills", "e2e", "testing", "playwright", "architecture", "incident"],
-  "categories": ["Testing & Quality", "Development Workflows"],
+  "keywords": [
+    "skills",
+    "e2e",
+    "testing",
+    "playwright",
+    "architecture",
+    "incident"
+  ],
+  "categories": [
+    "Testing & Quality",
+    "Development Workflows"
+  ],
   "skills": "./skills"
 }

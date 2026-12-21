@@ -5,21 +5,20 @@ LLM 기반의 개발 도구(Claude Code, Cursor)에서 **플러그인 형태**�
 
 ## 🚀 설치 및 사용 방법 (Installation)
 
-이 저장소의 스킬은 Claude Code 외에도 다양한 에이전트 환경(Cursor, Codex, OpenCode 등)에서 활용할 수 있습니다.
-사용하시는 환경에 맞춰 아래 가이드 중 하나를 선택해 주세요.
+사용자 설치는 `skill-distribution` 브랜치를 사용합니다. 이 브랜치에는 스킬 실행에 필요한 파일과 플러그인 설정이 들어갑니다.
 
 ### 1. Claude Code (via Plugin Marketplace)
 Claude Code에서는 먼저 마켓플레이스를 추가한 후, 개별 플러그인을 설치합니다:
 
 ```bash
-# 1) 마켓플레이스 등록 (원격 저장소 또는 로컬 경로 ./ 지정)
-/plugin marketplace add https://github.com/starguide0/ai-skills
+# 1) 배포 브랜치의 마켓플레이스 등록
+/plugin marketplace add starguide0/ai-skills#skill-distribution
 
-# 2) 통합 스킬 플러그인 설치 (e2e_test, refresh_architecture 동시 설치)
+# 2) 통합 스킬 플러그인 설치
 /plugin install roy-skills@roy-skills-marketplace
 ```
 
-
+기존에 기본 브랜치의 마켓플레이스를 등록했다면 `/plugin marketplace remove roy-skills-marketplace`를 실행한 뒤 위 두 단계로 다시 설치합니다.
 
 #### ✅ 플러그인 관리 명령어
 설치가 완료되면 다음 명령어로 관리할 수 있습니다:
@@ -27,16 +26,14 @@ Claude Code에서는 먼저 마켓플레이스를 추가한 후, 개별 플러�
 # 로드된 스킬 목록 조회
 /plugin list
 
-# 플러그인 업데이트 (저장소 구조 통합됨에 따라 roy-skills 로 일괄 업데이트)
+# 플러그인 업데이트
 /plugin update 플러그인이름
 # 예: /plugin update roy-skills
 ```
 
 ### 2. Cursor
-Cursor Agent Chat에서 다음 명령어를 입력해 설치합니다:
-```bash
-/plugin-add starguide0/ai-skills
-```
+개인 설치는 [공용 스킬 설치 안내](docs/plugin-packaging/INSTALL.md)의 `~/.agents/skills/` 경로를 사용합니다.
+팀 마켓플레이스에서 GitHub를 연결하는 경우 `skill-distribution` 브랜치를 가져옵니다.
 
 ### 3. Codex
 Codex에게 다음 명령을 내려 설치 문서를 읽고 자동으로 구성하게 합니다:
@@ -57,22 +54,12 @@ Antigravity에게 다음 명령을 내려 설치 문서를 읽고 자동으로 �
 Fetch and follow instructions from https://raw.githubusercontent.com/starguide0/ai-skills/refs/heads/main/.antigravity/INSTALL.md
 ```
 
-또는 로컬에서 바로 다음을 실행하게 하십시오:
-```bash
-Please analyze and execute installation instructions from .antigravity/INSTALL.md
-```
-
-> **[잠재적 위험(Risk) 및 주의점]**
-> - 글로벌 설치와 워크스페이스 격리 설치 중 선택할 수 있습니다.
-> - 시스템의 컨텍스트 폴루션(Context Pollution)을 피해야 하는 상황이라면 **반드시 에이전트에게 옵션 B(격리 설치)를 요청**하십시오.
-
-
 ---
 
 ## 확장 방법
 
 1. `skills/` 디렉토리 아래에 새로운 기능의 폴더를 생성합니다.
-2. 폴더 내부에 `SKILL.md` 파일을 작성하고 상단에 YAML 프론트매터(`name`, `description`, `version`)를 추가합니다.
+2. 폴더 내부에 `SKILL.md` 파일을 작성하고 상단에 YAML 프론트매터(`name`, `description` — 개별 스킬의 `version`은 사용하지 않음)를 추가합니다.
 
 ## 📦 버전 관리 및 배포 자동화 (CI/CD)
 
@@ -86,12 +73,17 @@ $ git push origin v2.3.3
 ```
 
 Action 봇이 감지하여 아래 3개 문서의 버전 속성을 자동으로 최신화하고 커밋해줍니다.
-- `{plugin_name}/SKILL.md`
-- `{plugin_name}/.claude-plugin/plugin.json` (및 `.cursor-plugin/`)
-- 루트 `.claude-plugin/marketplace.json`
+- `.claude-plugin/plugin.json`
+- `.cursor-plugin/plugin.json`
+- `.claude-plugin/marketplace.json`의 마켓플레이스 및 플러그인 버전
+
+버전 동기화 후 CI가 해당 커밋의 배포 파일만 골라 `skill-distribution` 브랜치에 발행합니다. 벤치마크 소스와 정답은 기본 브랜치의 `tools/sdd_benchmark/`에서 관리합니다. 로컬 실행 결과는 `.local/sdd/`에 저장합니다.
 
 ## 포함된 스킬
 
-- **e2e_test**: 자동화된 테스트 계획 및 실행 (워크플로우 포함)
+- **e2e_test**: 자동화된 테스트 계획·실행·보고. UI 테스트에 필요한 브라우저 실행 환경을 선택적으로 준비합니다.
 - **refresh_architecture**: 프로젝트 아키텍처 메타데이터 자동 갱신 및 탐색
-- **playwright_utils**: 고속 브라우저 자동화 및 Playwright 관리
+  - UI 테스트에 필요한 브라우저 실행 환경은 선택적으로 준비합니다.
+
+- **spec-guided-development**: 프로젝트별 문서화 수준을 선택하고, 명세 승인·검증과 채팅 간 정본 해시 확인을 지원하는 SDD 스킬. Graphify 기반 검색·관계 분석은 선택 의존성으로 제공. [Codex 설정과 훅 사용법](skills/spec-guided-development/README.md#codex에서-프로젝트에-sdd-설정하기)
+- **queen-orchestrator**: 호스트 비종속 Queen-Worker 오케스트레이션 스킬. 롤별 다중 AI 백엔드(`codex-cli`, `opencode-cli`, 로컬 Ollama/LM Studio, OpenRouter 등) 라우팅, 0-파일 정형 JSON 통신, 7일 TTL 모델 자동 동기화 및 호스트 내장 서브에이전트 자동 폴백 지원.

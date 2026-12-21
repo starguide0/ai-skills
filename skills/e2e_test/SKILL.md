@@ -35,7 +35,7 @@ All test requests are handled by `test-run` as the single orchestrator:
 4. **Step 3: Plan** — Generate test sheet with issue_digest + code_digest (`test-plan.md`)
 5. **Step 4: Data** — Map test data per TC, cross-workplace discovery with Phase-based query execution (`test-data.md`)
    - Features: Structural Signature Mapping, Smart Recycling, Platform-Agnostic constraints
-6. **Step 5: Execute** — Run TC stimuli, collect partial results, verify evidence (`test-run.md` Step 5)
+6. **Step 5: Execute** — Run TC stimuli, collect partial results, verify evidence (`test-run.md` Step 5). 브라우저 TC에만 [선택적 브라우저 지원](references/browser-support.md)을 적용한다. 기존 제공자를 재사용하고, 부족할 때만 허용된 범위에서 Playwright를 준비한다.
 7. **Step 6: Report** — Merge partial results into final Test Report (`test-reporter.md`)
 8. **Step 7: Post** — Execute post-test actions like report publishing or issue commenting (`test-post.md`)
 

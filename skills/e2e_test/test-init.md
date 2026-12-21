@@ -144,22 +144,15 @@ FOR each 필수 폴더:
     → mkdir -p {폴더}
     → created[] 에 추가
 ```
-### Step 2.5: Runtime Dependency Check (Auto-Installation)
+### Step 2.5: 선택적 브라우저 환경 탐색
 
-테스트 실행에 필수적인 Playwright(Python) 실행 환경을 검증합니다.
-
-1. **`playwright_utils:setup` 호출**:
-   - **Python 기반**: `pip3 install playwright` 방식을 강제하며, 프로젝트 루트에 `node_modules`가 생기지 않도록 관리합니다.
-   - 미설치 시 자동 설치를 수행합니다.
-
-2. **브라우저 환경 단일화 (Browser Consolidation)**:
-   - 중복되는 Node.js 기반 도구(`agent-browser` 등)는 사용하지 않습니다. 
-   - 모든 웹 UI 캡처 및 조작은 Python 기반 Playwright 라이브러리 및 CLI를 통해서만 수행합니다.
-
-3. **결과 처리**:
-   - 환경 구성 성공 시: `auto_filled[]`에 "Playwright (Python-only environment)" 추가
-   - 실패 시: `errors[]`에 상세 원인 기록 후 `status = NOT_READY`
-```
+초기화에서는 기존 브라우저 도구·프로젝트 테스트 러너만 읽기 전용으로 확인한다.
+계획/데이터 준비 요청과 API·CLI·DB 전용 테스트에는 Playwright를 설치하지 않는다.
+아직 실행 범위가 확정되지 않았으면 ctx.browser.status = DEFERRED로 둔다.
+브라우저 TC 실행 직전에 [브라우저 지원](references/browser-support.md)을 따라
+기존 Node/Python/내장 도구 재사용 → 필요한 경우 허용된 설치 → 실제 실행 확인을 수행한다.
+프로젝트의 기존 런타임과 의존성 버전을 유지한다.
+NOT_READY는 해당 브라우저 TC의 미검증 사유이며 독립적인 비브라우저 TC를 차단하지 않는다.
 
 ### 2.1 티켓 폴더 검증 (ticket_id가 주어진 경우)
 

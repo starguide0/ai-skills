@@ -64,9 +64,9 @@ flowchart LR
 
 **왜 단일 오케스트레이터인가?**
 
-초기에는 `test-e2e`(전체 오케스트레이터)와 `test-run`(실행 오케스트레이터)이 별도로 존재했습니다.
-이로 인해 Gate 2회 실행, 이슈(IMS) 이중 조회, Report 이중 생성 문제가 발생했습니다.
-이를 `test-run` 하나로 통합하여 모든 중복을 제거했습니다.
+`test-run`이 Gate, 이슈 조회, 실행 및 보고서 생성의 순서를 관리합니다.
+각 단계의 결과를 다음 단계가 재사용하여 중복 조회와 보고서 생성을 방지합니다.
+
 
 **왜 Issue-First인가?**
 
@@ -88,9 +88,9 @@ Gate가 현재 이슈(IMS)/Code와 시트에 저장된 issue_digest/code_digest�
 Gate가 현재 이슈(IMS)/Code와 시트에 저장된 issue_digest/code_digest를 비교하여
 REUSE(재사용) / REPLAN(재생성) / NEW(신규) 판정을 자동으로 수행합니다.
 
-**왜 CLI-First 및 playwright_utils 추출인가? (v6.8)**
+**왜 브라우저 지원을 선택적 내부 기능으로 관리하는가?**
 
-MCP 서버 레이어의 오버헤드를 제거하여 UI 테스트 성능을 극대화하고, Playwright 관리 기능을 독립 스킬로 격리하여 여러 스킬에서 재사용 가능한 브라우저 제어 기반을 마련했습니다.
+브라우저가 필요 없는 테스트에 설치를 강제하지 않기 위해 e2e_test/references/browser-support.md에서 제공자를 선택합니다. 기존 프로젝트의 Node/Python 러너 또는 허용된 내장 도구를 재사용하며, 필요한 의존성만 허용 범위에서 준비합니다. 실행 실패는 해당 UI TC의 미검증으로 기록합니다.
 
 ---
 
@@ -324,7 +324,7 @@ Tier 2:    [TC-1.1]  [TC-1.2]  [TC-2.1]         ← 독립 TC 병렬 실행
 ### 3.4 Hybrid Execution Model
 
 1.  **테스트 스크립트 (UI/API)**
-    - UI: `playwright` (빠른 실행 및 회귀 테스트용) + `agent-browser` (초기 스크립트 작성 및 빠른 DOM 분석, 에러 복구용)
+    - UI: 해당 TC의 기존 Node/Python 러너 또는 허용된 내장 브라우저 도구. 준비와 실패 처리는 `skills/e2e_test/references/browser-support.md`를 따릅니다.
     - API: `axios` 또는 내장 모듈
     - DB: 직접 쿼리로 사전/사후 상태 검증
     - Event: Kafka/RabbitMQ 메시지 발행 및 소비 (필요시)
@@ -967,7 +967,7 @@ FOR each Tier:
   - TEST      → 실제 테스트 로직 (API 호출 + DB 검증 + UI)
     - UI Test의 경우:
       1. Git Hash 검증 통과 + 기존 스크립트 존재 → Asset 재사용 (Fast Path)
-      2. 구조 변경/신규 작성 필요 시 → `playwright_utils` 스킬을 통해 `agent-browser` 또는 Playwright CLI 호출하여 DOM/상태 파악
+      2. 구조 변경/신규 작성 필요 시 → `skills/e2e_test/references/browser-support.md`에 따라 준비된 브라우저 제공자로 DOM/상태 파악
       3. Playwright 스크립트 실행 및 결과 수집 (Asset 저장)
       4. `_state.json` 갱신 (FE_STATE, BE_STATE 명시적 저장)
   - Strict Sync: 현재 Tier 완료 후 다음 Tier

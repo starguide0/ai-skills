@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "sync_ttl_days": 7,
+  "routing": {
+    "analyst": ["openai-codex", "local-ollama", "openrouter-free", "host-subagent"],
+    "implementer": ["openai-codex", "opencode-cli", "codex-oss-ollama", "host-subagent"],
+    "reviewer": ["openai-codex", "openrouter-free", "local-ollama", "host-subagent"]
+  },
+  "providers": {
+    "openai-codex": {
+      "type": "codex-cli",
+      "enabled": true,
+      "use_user_config": false,
+      "capabilities": ["analyst", "implementer", "reviewer"],
+      "fallback_tiers": {
+        "lite": { "model": "gpt-6-luna", "effort": "low" },
+        "standard": { "model": "gpt-6.2-sol", "effort": "medium" },
+        "heavy": { "model": "gpt-6.2-astra", "effort": "high" },
+        "vision": { "model": "gpt-6.1-terra", "effort": "medium" }
+      }
+    },
+    "opencode-cli": {
+      "type": "opencode-cli",
+      "enabled": false,
+      "command": "opencode",
+      "capabilities": ["analyst", "implementer", "reviewer"]
+    },
+    "codex-oss-ollama": {
+      "type": "codex-oss",
+      "enabled": false,
+      "local_provider": "ollama",
+      "health_url": "http://127.0.0.1:11434/api/tags",
+      "model": "auto",
+      "capabilities": ["analyst", "implementer", "reviewer"]
+    },
+    "local-ollama": {
+      "type": "openai-compat-http",
+      "enabled": true,
+      "base_url": "http://127.0.0.1:11434/v1",
+      "health_url": "http://127.0.0.1:11434/api/tags",
+      "model": "auto",
+      "api_key_env": "",
+      "timeout_sec": 60,
+      "capabilities": ["analyst", "reviewer"]
+    },
+    "local-lmstudio": {
+      "type": "openai-compat-http",
+      "enabled": false,
+      "base_url": "http://127.0.0.1:1234/v1",
+      "health_url": "http://127.0.0.1:1234/v1/models",
+      "model": "auto",
+      "api_key_env": "",
+      "timeout_sec": 60,
+      "capabilities": ["analyst", "reviewer"]
+    },
+    "openrouter-free": {
+      "type": "openai-compat-http",
+      "enabled": true,
+      "base_url": "https://openrouter.ai/api/v1",
+      "model": "openrouter/free",
+      "api_key_env": "OPENROUTER_API_KEY",
+      "timeout_sec": 60,
+      "capabilities": ["analyst", "reviewer"]
+    },
+    "host-subagent": {
+      "type": "host-subagent",
+      "enabled": true,
+      "capabilities": ["analyst", "implementer", "reviewer"]
+    }
+  }
+}
