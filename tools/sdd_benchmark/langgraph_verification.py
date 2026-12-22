@@ -10,19 +10,19 @@ import workflow_worker
 import langgraph_checks
 
 
-def projection_inputs(root,cfg,expected=None):
-    """Provide exact registered generated interfaces, never infer them from IR."""
+def canonical_inputs(root,cfg,expected=None):
+    """Provide exact registered canonical specifications."""
     root=Path(root).resolve()
     inputs={}
     for doc in cfg['documents']:
         if not doc.get('structured'):continue
-        name=doc['structured']['python']
+        name=doc['path']
         if expected is not None:
-            if name not in expected or expected[name] is None:raise ValueError('Projection missing from bound review inputs: '+name)
+            if name not in expected or expected[name] is None:raise ValueError('Specification missing from bound review inputs: '+name)
             inputs[name]=expected[name]
         else:
             path=sdd.safe(root,name)
-            if not path.is_file():raise FileNotFoundError('Generated projection missing: '+name)
+            if not path.is_file():raise FileNotFoundError('Canonical specification missing: '+name)
             inputs[name]=sdd.digest(path)
     return codex_review.source_inputs(root,{'inputs':inputs})
 
@@ -63,7 +63,7 @@ def extend_evidence(bridge,args,first,code,state,cfg,old):
         'criterion_ids':{'type':'array','items':{'type':'string','enum':ids}},
         'unresolved':{'type':'array','items':{'type':'string'}}})})
     context={'review_findings':verdict['findings'],'criteria':criteria,'canonical':langgraph_checks.specifications(bridge.project),
-        'registered_projection_inputs':projection_inputs(bridge.project,cfg,state['review_request']['inputs']),
+        'registered_canonical_inputs':canonical_inputs(bridge.project,cfg,state['review_request']['inputs']),
         'verification_ownership':bridge.freeze.get('verification_ownership',{}),
         'source':(bridge.project/'service.py').read_text(encoding='utf-8'),'existing_assertions':old,
         'prior_actual_data':sdd.read_json(bridge.project/'evidence/prior-state.json'),
@@ -73,7 +73,7 @@ def extend_evidence(bridge,args,first,code,state,cfg,old):
         'For a coverage gap, return append_checks with a self-contained Python script using explicit assertions, '
         'sys.path.insert(0,"/app") and import service. It runs separately in read-only Docker AFTER all existing scripts. '
         'Do not rewrite or weaken existing assertions, edit application/specifications, or infer expected outcomes from code. '
-        'For an approved criterion about generated policy execution, use the supplied version-bound registered_projection_inputs to learn its public callable interface and verify that original version before evaluating it. Expected policy values still come from canonical rules. '
+        'Use registered_canonical_inputs for approved rules and exercise the application through its public interface. '
         'Exercise the exact missing state profiles, including migrated real prior data combined with current-stage activities '
         'when the criterion concerns mixed old/new data. Use public operations and preserve the contract clock. '
         'Return needs_policy when essential business meaning is unsettled, insufficient_context when original evidence is '

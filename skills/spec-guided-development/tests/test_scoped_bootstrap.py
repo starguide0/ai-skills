@@ -46,7 +46,6 @@ class ScopedBootstrapTests(unittest.TestCase):
         doc = reg['registration']['documents'][0]
         doc['code'] = ['src/billing/*']
         doc['tests'] = ['tests/billing/*']
-        doc['structured']['python'] = 'src/billing/value_generated.py'
         return reg
 
     def test_scoped_bootstrap_ignores_oversized_siblings_and_exposes_preview_boundaries(self):

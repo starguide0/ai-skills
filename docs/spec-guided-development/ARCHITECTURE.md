@@ -71,7 +71,7 @@ SDD는 **"AI가 스스로 정책을 정하고, 자기 코드를 고치고, 시�
                                                  v                         |
                                           (establishing)                   |
                                           - record-approval (--expected-binding)
-                                          - 승인 JSON/Markdown/Python/A3 설치
+                                          - 승인 JSON/Markdown/A3 설치
                                           - installation_receipt 기록      |
                                                  |                         |
                              +-------------------+-------------------+     |
@@ -316,7 +316,6 @@ SDD는 **"AI가 스스로 정책을 정하고, 자기 코드를 고치고, 시�
 |-- docs/
 |   `-- booking.md                 # [파생] 사람용 생성 Markdown (규칙 입력 아님)
 |-- src/
-|   |-- policy_generated.py        # [파생] 생성 Python 정책 모듈 (기계 검증 대상)
 |   |-- adapter.py                 # [A3 보호] 실제 서비스 관측 어댑터
 |   |-- shared_constants.py        # [B2-1 읽기전용] shared_dependencies 등록 공용 파일
 |   `-- service.py                 # [관리 코드] 승인 범위 내 구현·수리 대상
@@ -350,7 +349,7 @@ SDD는 **"AI가 스스로 정책을 정하고, 자기 코드를 고치고, 시�
 | `sdd.py` | 설정/인벤토리/영향 분석, `prepare`·`record-approval`·`verify`·`request-review`·`record-review`·`complete` |
 | `write_guard.py` | 5단계 통합 경로 분류 및 심볼릭 링크·대소문자·경로 탈출 차단 |
 | `trust_baseline.py` | 외부/사용자 기준선 검증(`verify`), 초기화(`init --confirm`), 명시적 승격(`promote`) |
-| `spec_ir.py` · `spec_artifacts.py` · `spec_changes.py` | `sdd-ir/1` 문법·타입·단위 검사, Markdown/Python 생성, 보존 기준 대비 구조 델타 계산 |
+| `spec_ir.py` · `spec_artifacts.py` · `spec_changes.py` | `sdd-ir/1` 문법·타입·단위 검사, Markdown 생성, 보존 기준 대비 구조 델타 계산 |
 | `spec_integration.py` · `spec_content.py` | 구조화 문서 설치, A3 보호 검증 입력 집계·설치, 내용 중복·참조 감사 |
 | `pipeline.py` · `codex_review.py` | 구현/수리 배치 검증·원자 교체, 독립 읽기 전용 리뷰 디스패치 |
 | `workflow_worker.py` · `workflow_chat.py` | 엄격 JSON Schema 기반 워커/채팅 핸드오프 계약 |
@@ -367,3 +366,9 @@ SDD는 **"AI가 스스로 정책을 정하고, 자기 코드를 고치고, 시�
 | **스펙·승인** | 승인 없는 스펙·코드 변경 차단, 요약 변조 차단, 다중 문서 오승인 차단, 미해결 질문·오래된 근거 차단 | 사람이 비즈니스 의도 자체가 틀린 스펙과 테스트를 모두 직접 확인하고 승인하는 오판 |
 | **실행·쓰기** | 워크플로 내부 AI의 보호 테스트·공용 파일·정본 쓰기 0건 차단, 검사 중 파일 변조 검출 | 로컬 셸 리다이렉션, 외부 IDE 수동 편집, 훅 미연결 타 호스트의 직접 파일 수정 (→ CI 게이트 필요) |
 | **검증·리뷰** | 고정 케이스·등록 검사·공용 consumer 검사 강제 실행, 스냅샷·바인딩 일치 독립 리뷰 요구 | 테스트 케이스 자체가 다루지 않은 미정의 엣지 케이스, 프로그램 전체의 수학적 동치성 증명 |
+
+## 언어 공통 검증 경계
+
+`specs/*.json`이 정본이며 `docs/*.md`만 사람용 파생 뷰로 생성한다. 서비스는 업무 규칙을 각 언어로 구현한다. `spec_tool.py cases`는 프로젝트 루트에서 입력별로 프로세스를 실행하고 표준 입력과 출력으로 JSON을 주고받는다. `adapter_argv`가 있으면 해당 명령을 우선 실행한다. `adapter`에 등록한 소스와 `cases`는 A3가 해시로 보호한다. 명령 인자에만 포함한 파일은 자동 보호되지 않는다.
+
+`spec_tdd.py derive`는 검증할 경계·분기·전이를 도출한다. 명세 미리보기와 독립 기대값을 분리하며, 검토 전용 규칙은 네이티브 통합 테스트 목록에 남긴다. 구현 전 `check-red`로 의도한 실패를 확인하고 구현 후 `diff-test`로 동일 입력에 대한 IR과 서비스의 결과를 대조한다. 고정 사례, 등록 검사, 독립 리뷰 및 완료 봉인은 기존 절차를 따른다.

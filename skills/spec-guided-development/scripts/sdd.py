@@ -338,7 +338,7 @@ def plan_data(root, cfg, state):
     for pattern in scope:
         relative(pattern)
     for item in structured:
-        for key in ('source', 'markdown', 'python'):
+        for key in ('source', 'markdown'):
             require(any(fnmatch.fnmatchcase(item[key], pattern) for pattern in scope),
                     'Structured establishment target absent from approved scope: ' + item[key])
     criteria = plan.get('criteria')
@@ -638,7 +638,6 @@ def review_request(root, cfg, state, assessment):
                    | mapped_paths | set(shared_paths) | set(assessment['impact']['test_candidates'])
                    | set(package['artifacts']) | {CONFIG}
                    | {item['file'] for item in state.get('manual', {}).values()} | check_evidence)
-    paths=sorted(set(paths) | {doc['structured']['python'] for doc in spec_integration.documents(cfg)})
     human_only = spec_integration.human_paths(cfg) | {item['preview'] for item in package.get('structured', [])}
     paths = [name for name in paths if name not in human_only]
     context_packets = spec_integration.context_packets(root, cfg)
@@ -673,9 +672,8 @@ def review_request(root, cfg, state, assessment):
             continue
         settings = doc['structured']
         spec_obj = spec_integration.spec_ir.read_spec(safe(root, doc['path']))
-        mismatches = spec_integration.artifacts.check(root, spec_obj, settings['markdown'], settings['python'])
+        mismatches = spec_integration.artifacts.check(root, spec_obj, settings['markdown'])
         md_file = safe(root, settings['markdown'])
-        py_file = safe(root, settings['python'])
         generated_views.append({
             'id': doc['id'],
             'source': doc['path'],
@@ -683,8 +681,6 @@ def review_request(root, cfg, state, assessment):
             'tool_sha256': spec_integration.artifacts.tool_hash(),
             'markdown': settings['markdown'],
             'markdown_sha256': digest(md_file) if md_file.is_file() else None,
-            'python': settings['python'],
-            'python_sha256': digest(py_file) if py_file.is_file() else None,
             'current': not mismatches,
             'mismatches': mismatches,
         })

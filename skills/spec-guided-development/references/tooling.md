@@ -17,7 +17,7 @@ When adding an owner, establish its file and index entry without inventing appro
     "id": "booking", "path": "specs/booking.json", "kind": "behavior",
     "depends_on": [], "code": ["src/*"], "tests": ["tests/*"],
     "structured": {
-      "markdown": "docs/booking.md", "python": "src/policy_generated.py",
+      "markdown": "docs/booking.md",
       "cases": "tests/cases.json", "adapter": "src/adapter.py"
     }
   }],

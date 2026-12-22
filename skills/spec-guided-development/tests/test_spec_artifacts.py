@@ -18,7 +18,7 @@ class ArtifactTests(unittest.TestCase):
             import spec_artifacts
             import spec_ir
         except ImportError:
-            self.fail('Specification projection and Python emitter are not implemented')
+            self.fail('Specification projection is not implemented')
         self.artifacts, self.ir = spec_artifacts, spec_ir
         self.spec = policy()
         self.inputs = {'seats': 3, 'requested': 2, 'state': 'pending', 'event': 'confirm'}
@@ -26,28 +26,17 @@ class ArtifactTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
 
-    def generated(self):
-        outputs = self.artifacts.render(self.spec)
-        namespace = {}
-        exec(compile(outputs['python'], '<generated>', 'exec'), namespace)
-        return outputs, namespace
-
-    def test_generated_module_is_self_contained_and_deterministic(self):
-        first, ns = self.generated()
+    def test_only_markdown_is_generated_deterministically(self):
+        first = self.artifacts.render(self.spec)
+        self.assertEqual(set(first), {'markdown'})
         self.assertEqual(first, self.artifacts.render(copy.deepcopy(self.spec)))
         self.assertEqual(first, self.artifacts.render(json.loads(json.dumps(self.spec, sort_keys=True))))
-        self.assertEqual(ns['evaluate'](self.inputs), self.ir.evaluate(self.spec, self.inputs))
-        self.assertEqual(ns['SPEC_SHA256'], self.ir.spec_hash(self.spec))
-        self.assertNotIn('import spec_', first['python'])
-        path = self.root / 'policy.py'
-        path.write_text(first['python'], encoding='utf-8')
-        proc = subprocess.run([sys.executable, '-I', '-B', str(path)],
-                              input=json.dumps(self.inputs), capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(json.loads(proc.stdout), self.ir.evaluate(self.spec, self.inputs))
+        receipt = self.artifacts.generate(self.root, self.spec, 'docs/view.md')
+        self.assertEqual(receipt['outputs'], ['docs/view.md'])
+        self.assertEqual([p.name for p in self.root.rglob('*') if p.is_file()], ['view.md'])
 
     def test_markdown_contains_all_canonical_fields_and_version(self):
-        outputs, _ = self.generated()
+        outputs = self.artifacts.render(self.spec)
         self.assertIn(self.ir.spec_hash(self.spec), outputs['markdown'])
         for rule in self.spec['rules']:
             self.assertIn(rule['id'], outputs['markdown'])
@@ -58,51 +47,44 @@ class ArtifactTests(unittest.TestCase):
         self.assertIn('≥', outputs['markdown'])
 
     def test_runtime_parity_for_negative_and_ambiguous_cases(self):
-        _, ns = self.generated()
         for seats in range(4):
             for requested in range(1, 5):
                 for event in ('confirm', 'wait'):
                     values = {**self.inputs, 'seats': seats, 'requested': requested, 'event': event}
-                    self.assertEqual(ns['evaluate'](values), self.ir.evaluate(self.spec, values))
+                    self.assertTrue(self.artifacts.compare(self.spec, values, {
+                        'capacity': seats >= requested, 'accept': seats >= requested,
+                        'next-state': 'confirmed' if seats >= requested and event == 'confirm' else 'pending'})['passed'])
         self.spec['rules'][1]['cases'].append({'id': 'overlap', 'when': True, 'then': False})
-        _, ns = self.generated()
         with self.assertRaises(ValueError):
-            ns['evaluate'](self.inputs)
+            self.ir.evaluate(self.spec, self.inputs)
 
-    def test_generated_value_types_and_short_circuit(self):
-        _, ns = self.generated()
+    def test_reference_value_types_and_short_circuit(self):
         with self.assertRaises(ValueError):
-            ns['evaluate']({**self.inputs, 'seats': True})
+            self.ir.evaluate(self.spec, {**self.inputs, 'seats': True})
         self.spec['rules'][0]['assert'] = {'op': 'or', 'args': [True, {'op': 'eq', 'args': [
             {'op': 'floor_divide', 'args': [1, 0]}, 0]}]}
-        _, ns = self.generated()
-        self.assertTrue(ns['evaluate'](self.inputs)['results']['capacity'])
+        self.assertTrue(self.ir.evaluate(self.spec, self.inputs)['results']['capacity'])
 
-    def test_multiple_invalid_inputs_have_the_same_error_in_both_engines(self):
-        _, ns = self.generated()
+    def test_multiple_invalid_inputs_report_first_invalid_field(self):
         values = {**self.inputs, 'seats': True, 'event': 'unknown'}
-        errors = []
-        for evaluate in (lambda v: self.ir.evaluate(self.spec, v), ns['evaluate']):
-            with self.assertRaises(ValueError) as caught:
-                evaluate(values)
-            errors.append(str(caught.exception))
-        self.assertEqual(errors[0], errors[1])
+        with self.assertRaisesRegex(ValueError, 'input event: value outside enum'):
+            self.artifacts.compare(self.spec, values, {})
 
     def test_safe_build_checks_tampering_and_no_partial_invalid_write(self):
-        self.artifacts.generate(self.root, self.spec, 'docs/spec.md', 'src/policy.py')
-        self.assertEqual(self.artifacts.check(self.root, self.spec, 'docs/spec.md', 'src/policy.py'), [])
+        self.artifacts.generate(self.root, self.spec, 'docs/spec.md')
+        self.assertEqual(self.artifacts.check(self.root, self.spec, 'docs/spec.md'), [])
         path = self.root / 'docs/spec.md'
         path.write_text('changed', encoding='utf-8')
-        self.assertEqual(self.artifacts.check(self.root, self.spec, 'docs/spec.md', 'src/policy.py'), ['docs/spec.md'])
-        original = (self.root / 'src/policy.py').read_bytes()
+        self.assertEqual(self.artifacts.check(self.root, self.spec, 'docs/spec.md'), ['docs/spec.md'])
+        original = path.read_bytes()
         self.spec['rules'][0]['assert'] = {'op': 'unknown', 'args': []}
         with self.assertRaises(ValueError):
-            self.artifacts.generate(self.root, self.spec, 'docs/spec.md', 'src/policy.py')
-        self.assertEqual((self.root / 'src/policy.py').read_bytes(), original)
+            self.artifacts.generate(self.root, self.spec, 'docs/spec.md')
+        self.assertEqual(path.read_bytes(), original)
         self.spec = policy()
-        for md, py in [('../escape.md', 'src/policy.py'), ('same', 'same')]:
+        for md in ['../escape.md', 'same', 'file.py']:
             with self.assertRaises(ValueError):
-                self.artifacts.generate(self.root, self.spec, md, py)
+                self.artifacts.generate(self.root, self.spec, md)
 
     def test_compare_requires_every_executable_rule_and_strict_result_types(self):
         actual = self.ir.evaluate(self.spec, self.inputs)['results']
@@ -135,7 +117,12 @@ class ArtifactTests(unittest.TestCase):
         cases = [{'inputs': self.inputs, 'expected': {'capacity': True, 'accept': True, 'next-state': 'confirmed'}},
                  {'inputs': {**self.inputs, 'event': 'wait'}, 'expected_error': 'next-state: unmatched transition'}]
         module = self.root / 'adapter.py'
-        module.write_bytes(self.artifacts.render(self.spec)['python'].encode())
+        module.write_text("""import sys, json
+if json.load(sys.stdin)['event'] != 'confirm':
+    print(json.dumps({'error': 'next-state: unmatched transition'}))
+    sys.exit(1)
+print(json.dumps({'results': {'capacity': True, 'accept': True, 'next-state': 'confirmed'}}))
+""")
         out = spec_tool.run_cases(self.root, self.spec, cases, module)
         self.assertTrue(out['mechanically_complete'])
         module.write_text('raise RuntimeError("crash")\n')

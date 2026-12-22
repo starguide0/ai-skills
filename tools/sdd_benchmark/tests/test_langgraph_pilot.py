@@ -125,8 +125,8 @@ class BridgeTests(unittest.TestCase):
       'category':'business-rule','reason':'Public fixed policy'} for r in spec['rules']]}
     if context.get('entry_mode')=='initial':
      return {'status':'registration','summary':'Initial policy','registration':{'documents':[{'id':'service',
-      'path':'specs/service.json','kind':'api-contract','depends_on':[],'code':['service.py','generated/*'],'tests':[],
-      'structured':{'markdown':'docs/current.md','python':'generated/policy.py'}}],'checks':[]},
+      'path':'specs/service.json','kind':'api-contract','depends_on':[],'code':['service.py'],'tests':[],
+      'structured':{'markdown':'docs/current.md'}}],'checks':[]},
       'candidates':{'specs/service.json':json.dumps(spec)},'design_review':{'purpose':'Requested policy','edge_cases':'Empty state','verification':'Frozen domain suite'}}
     return {'status':'plan','summary':'Implement approved policy','risk':'low','spec_check':{
      'classification':'within_spec','inspected_paths':['specs/service.json'],'references':[{'path':'specs/service.json','pointer':'/rules/0'}],

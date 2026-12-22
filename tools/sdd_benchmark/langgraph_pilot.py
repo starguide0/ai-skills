@@ -307,11 +307,11 @@ class Bridge:
                 'current_stage_activities':series.stage_for(series.suite(self.domain),self.stage)['activities'],
                 'previous_assertions':previous,'verification_ownership':VERIFICATION_OWNERSHIP,
                 'actual_parent_clarification':self.freeze.get('parent_clarifications',{}).get(self.domain)}
-            from langgraph_verification import projection_inputs
-            context['registered_projection_inputs']=projection_inputs(self.project,cfg)
+            from langgraph_verification import canonical_inputs
+            context['registered_canonical_inputs']=canonical_inputs(self.project,cfg)
             prompt=(EXECUTION_AUTHORIZATION+'You are an independent verification-test author before a proposed implementation is installed. '
                 'Use verification_ownership to distinguish checks. Scalar policy observation is performed directly against IR by domain-suite; do not require service.POLICY, policy functions or new operations for that. '
-                'If an approved criterion additionally requires generated-policy execution, its exact public implementation and version are in registered_projection_inputs. Verify that version and evaluate that supplied interface; expected values remain canonical. '
+                'Use registered_canonical_inputs for approved rules and exercise the application through its public interface. '
                 'Check an actual_parent_clarification against the canonical rules before deriving assertions. A contradiction is unresolved; never replace the parent decision with an oracle assumption. '
                 'Return result with a self-contained Python script, scope and unresolved list. Derive expected behavior ONLY '
                 'from approved canonical JSON, not from observed implementation results. Use service.migrate and service.handle '
@@ -408,9 +408,9 @@ class Bridge:
             'hit_policy=unique and a literal otherwise with the correct output type. This preserves the old flat policy '
             'observation interface; it does not replace detailed API, data and business rules. Do not copy key/value '
             'transport directions or agent procedures into service invariants. Use an api-contract owner for API/behavior/data '
-            'and separate any architecture constraints. Map application code service.py and generated Python to their owners. '
+            'and separate any architecture constraints. Map application code service.py to its owners. '
             'Generated files must be separate from service.py. Only service.py may be an implementation path; no project-local '
-            'test suite is requested. Canonical paths must be under specs/, generated Python under generated/, and generated Markdown under docs/. '
+            'test suite is requested. Canonical paths must be under specs/, and generated Markdown under docs/. '
             'Service execution is Python stdlib-only and state is passed to migrate/handle, no files/server/network. '
             'The benchmark_observation carries actual retained previous state; preserve and migrate it, never edit its evidence file. '
             'Use only the checks registered for this project. domain-suite independently checks '
@@ -431,7 +431,7 @@ class Bridge:
             if package['configuration']['checks']!=self.initial['checks'] or package['configuration'].get('workflow')!=self.initial['workflow']:
                 raise ValueError('Proposal changes frozen checks/workflow')
             for doc in package['configuration']['documents']:
-                if not doc['path'].startswith('specs/') or not doc['structured']['python'].startswith('generated/') or not doc['structured']['markdown'].startswith('docs/'):
+                if not doc['path'].startswith('specs/') or not doc['structured']['markdown'].startswith('docs/'):
                     raise ValueError('Canonical/generated paths outside benchmark registration scope')
             return [json.loads(package['targets'][d['path']]) for d in package['configuration']['documents']]
         view=series.load_json(self.project/job['interaction']['preview'])

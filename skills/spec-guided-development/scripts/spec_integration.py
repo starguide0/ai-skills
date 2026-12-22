@@ -18,11 +18,11 @@ def documents(cfg):
 
 
 def derived_paths(cfg):
-    return {doc['structured'][key] for doc in documents(cfg) for key in ('markdown', 'python')}
+    return {doc['structured']['markdown'] for doc in documents(cfg)}
 
 
 def human_paths(cfg):
-    return {doc['structured']['markdown'] for doc in documents(cfg)}
+    return derived_paths(cfg)
 
 
 def verification_protected_paths(cfg, extra=()):
@@ -64,7 +64,7 @@ def verification_change_id(owner, path, before_sha, after_sha, spec_delta_digest
 
 
 def check_names(cfg):
-    return {'sdd-ir:' + doc['id'] for doc in documents(cfg) if 'adapter' in doc['structured']}
+    return {'sdd-ir:' + doc['id'] for doc in documents(cfg) if 'cases' in doc['structured']}
 
 
 def validate_configuration(root, cfg):
@@ -72,26 +72,28 @@ def validate_configuration(root, cfg):
     outputs, reserved = set(), set(canonical)
     for doc in documents(cfg):
         settings = doc['structured']
-        spec_ir.strict_object(settings, {'markdown', 'python'}, {'cases', 'adapter', 'timeout'}, 'structured settings')
-        require(('cases' in settings) == ('adapter' in settings), 'Cases and adapter must be registered together')
+        spec_ir.strict_object(settings, {'markdown'}, {'cases', 'adapter', 'adapter_argv', 'timeout'}, 'structured settings')
+        if 'adapter' in settings or 'adapter_argv' in settings:
+            require('cases' in settings, 'Adapters require independent cases')
+        if 'adapter_argv' in settings:
+            spec_tool.validate_argv(settings['adapter_argv'])
         spec_ir.read_spec(artifacts.safe_output(root, doc['path']))
         require(Path(doc['path']).suffix == '.json', 'Structured canonical specification must be JSON')
-        targets = artifacts.output_paths(root, settings['markdown'], settings['python'])
+        targets = artifacts.output_paths(root, settings['markdown'])
         for key in ('cases', 'adapter'):
             if key not in settings: continue
             path = artifacts.safe_output(root, settings[key])
             require(path.is_file(), 'Missing structured ' + key + ': ' + settings[key])
             require(path not in canonical, 'Structured check input overlaps canonical source')
             reserved.add(path)
-        require('adapter' not in settings or settings['adapter'].endswith('.py'), 'Structured adapter must be a Python entry point')
-        require(any(fnmatch.fnmatchcase(settings['python'], p) for p in doc['code']), 'Generated Python must be mapped as code')
         if 'adapter' in settings:
             require(any(fnmatch.fnmatchcase(settings['adapter'], p) for p in doc['code']), 'Adapter must be mapped as code')
+        if 'cases' in settings:
             require(any(fnmatch.fnmatchcase(settings['cases'], p) for p in doc['tests']), 'Independent cases must be mapped as tests')
         require(not any(fnmatch.fnmatchcase(settings['markdown'], p) for d in cfg['documents'] for p in d['code'] + d['tests']),
                 'Human Markdown projection cannot be mapped as code or tests')
         require(all(not str(value).startswith('.sdd/runtime/') and not str(value).startswith('.sdd/changes/')
-                    and value != '.sdd/config.json' for value in [settings[k] for k in ('markdown', 'python', 'cases', 'adapter') if k in settings]),
+                    and value != '.sdd/config.json' for value in [settings[k] for k in ('markdown', 'cases', 'adapter') if k in settings]),
                 'Structured outputs/checks cannot use SDD control or proposal paths')
         timeout = settings.get('timeout', 30)
         require(type(timeout) is int and 0 < timeout <= 86400, 'Structured timeout must be 1..86400')
@@ -148,7 +150,7 @@ def planned(root, doc, entry, baseline):
 
 
 def target_digests(root, items):
-    names = {item[key] for item in items for key in ('source', 'markdown', 'python')}
+    names = {item[key] for item in items for key in ('source', 'markdown')}
     return {name: digest(artifacts.safe_output(root, name)) if artifacts.safe_output(root, name).is_file() else None
             for name in sorted(names)}
 
@@ -167,8 +169,7 @@ def establish(root, package, originals):
         require(not project_context.blockers(spec_ir.read_spec(candidate), root),
                 'Unresolved meaning/decision or stale evidence affects executable rules')
         require(artifacts.safe_output(root, item['preview']).read_bytes() == outputs['markdown'].encode('utf-8'), 'Approved preview changed')
-        for name, content in [(item['source'], raw), (item['markdown'], outputs['markdown'].encode('utf-8')),
-                              (item['python'], outputs['python'].encode('utf-8'))]:
+        for name, content in [(item['source'], raw), (item['markdown'], outputs['markdown'].encode('utf-8'))]:
             target = artifacts.safe_output(root, name)
             require(target not in paths, 'Duplicate establishment path')
             paths.add(target)
@@ -197,7 +198,7 @@ def problems(root, cfg, ids):
             continue
         settings = doc['structured']
         mismatches = artifacts.check(root, spec_ir.read_spec(artifacts.safe_output(root, doc['path'])),
-                                     settings['markdown'], settings['python'])
+                                     settings['markdown'])
         result.extend('Stale or modified generated artifact: ' + path for path in mismatches)
         result.extend('Project knowledge blocks ' + doc['id'] + ': ' + item['target'] + ' (' + item['reason'] + ')'
                       for item in project_context.blockers(spec_ir.read_spec(artifacts.safe_output(root, doc['path'])), root))
@@ -214,7 +215,9 @@ def run_checks(root, cfg, names):
         spec = spec_ir.read_spec(artifacts.safe_output(root, doc['path']))
         require(not problems(root, cfg, [doc['id']]), 'Generated artifacts changed before structured check')
         cases = spec_ir.read_data(artifacts.safe_output(root, settings['cases']))
-        result = spec_tool.run_cases(root, spec, cases, artifacts.safe_output(root, settings['adapter']), settings.get('timeout', 30))
+        adapter = artifacts.safe_output(root, settings['adapter']) if 'adapter' in settings else None
+        result = spec_tool.run_cases(root, spec, cases, adapter, settings.get('adapter_argv'),
+                                     settings.get('timeout', 30))
         results.append({'name': name, 'exit_code': 0 if result['mechanically_complete'] else 1,
                         'structured': result})
     return results

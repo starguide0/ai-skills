@@ -396,7 +396,7 @@ class A3ProtectedVerificationTests(unittest.TestCase):
         (self.root / 'tests/cases.json').unlink()
         (self.root / 'src/adapter.py').unlink()
         (self.root / '.sdd/config.json').write_text(json.dumps(cfg), encoding='utf-8')
-        adapter_code = 'import json, sys\nfrom policy_generated import evaluate\nprint(json.dumps(evaluate(json.load(sys.stdin))))\n'
+        adapter_code = test_structured_sdd.ADAPTER
         cases_code = self._new_cases_text()
         reg = {
             'status': 'registration', 'summary': 'Register initial cases and adapter',

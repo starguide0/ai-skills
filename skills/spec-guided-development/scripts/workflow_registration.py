@@ -259,7 +259,7 @@ def prepare(root,value):
         value['candidates']={v['path']:v['content'] for v in rows}
     for doc in value.get('registration',{}).get('documents',[]):
         settings=doc.get('structured',{})
-        for key in ('cases','adapter'):
+        for key in ('cases','adapter','adapter_argv'):
             if key in settings and settings[key] is None:settings.pop(key)
     require(isinstance(value,dict) and set(value)-{'spec_check','verification_additions'}=={'status','summary','registration','candidates','design_review'}
             and value['status']=='registration','Invalid registration result')
@@ -304,10 +304,9 @@ def prepare(root,value):
             path=_target(root,vpath)
             require(not path.exists(),'New verification file collides with an existing file: '+vpath)
             require(vpath not in targets,'Verification addition path collision: '+vpath)
-            if key=='adapter':
-                require(vpath.endswith('.py'),'Structured adapter must be a Python file')
+            if key=='adapter' and vpath.endswith('.py'):
                 compile(candidate[vpath].encode('utf-8'),vpath,'exec',dont_inherit=True)
-            else:
+            elif key=='cases':
                 parsed=json.loads(candidate[vpath])
                 require(isinstance(parsed,list) and bool(parsed),'Structured cases must be a nonempty array')
             doc['structured'][key]=vpath
@@ -334,11 +333,10 @@ def prepare(root,value):
             spec=spec_ir.read_spec(sdd.safe(mirror,doc['path']))
             require(spec['id']==doc['id'],'Owner id must match canonical specification id')
             rendered=spec_artifacts.render(spec)
-            for key in ('markdown','python'):
-                name=doc['structured'][key];path=_target(root,name)
-                require(not path.exists(),'New generated output collides with an existing file: '+name)
-                require(name not in targets,'Registration output path collision')
-                targets[name]=rendered[key]
+            name=doc['structured']['markdown'];path=_target(root,name)
+            require(not path.exists(),'New generated output collides with an existing file: '+name)
+            require(name not in targets,'Registration output path collision')
+            targets[name]=rendered['markdown']
             previews[doc['id']]=rendered['markdown']
         audit=spec_content.audit(mirror,cfg)
         require(not audit['errors'],'Registration content audit failed: '+json.dumps(audit['errors']))

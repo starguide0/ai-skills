@@ -10,7 +10,6 @@
       "tests": ["tests/*"],
       "structured": {
         "markdown": "docs/booking.md",
-        "python": "src/policy_generated.py",
         "cases": "tests/cases.json",
         "adapter": "src/adapter.py"
       }

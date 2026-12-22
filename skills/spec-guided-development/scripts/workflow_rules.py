@@ -103,7 +103,7 @@ def decide(policy,facts):
 def fingerprint(policy, trust_identity=None):
     folder=Path(__file__).parent
     names=('workflow_rules.py','workflow.py','workflow_graph.py','workflow_worker.py','workflow_chat.py','workflow_questions.py','workflow_registration.py','workflow_content_review.py','trust_baseline.py','write_guard.py','sdd.py','pipeline.py','codex_review.py','model_settings.py',
-           'process_runner.py','freshness.py','hooks.py','spec_artifacts.py','spec_ir.py','spec_runtime.py','spec_tool.py',
+           'process_runner.py','freshness.py','hooks.py','spec_artifacts.py','spec_ir.py','spec_runtime.py','spec_tool.py','spec_tdd.py',
            'spec_integration.py','spec_changes.py','spec_content.py','project_context.py')
     import workflow_policy
     import workflow_graph

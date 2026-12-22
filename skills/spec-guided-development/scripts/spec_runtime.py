@@ -1,4 +1,4 @@
-"""Primitive runtime shared by the reference evaluator and emitted policy modules."""
+"""Primitive runtime for the reference evaluator."""
 
 
 def require(condition, message):

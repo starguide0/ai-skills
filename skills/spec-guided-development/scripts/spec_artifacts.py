@@ -1,4 +1,4 @@
-"""Deterministic human projection, Python emission and observation comparison."""
+"""Deterministic human projection and observation comparison."""
 import hashlib
 import json
 import os
@@ -7,11 +7,7 @@ import re
 import tempfile
 
 import spec_ir
-import spec_runtime
 from spec_runtime import require
-
-SYMBOLS = {'eq': '==', 'ne': '!=', 'lt': '<', 'lte': '<=', 'gt': '>', 'gte': '>=',
-           'add': '+', 'subtract': '-', 'multiply': '*', 'and': 'and', 'or': 'or'}
 
 
 def tool_hash():
@@ -21,75 +17,6 @@ def tool_hash():
                                         'spec_tool.py', 'spec_integration.py', 'project_context.py', 'spec_changes.py')]
     data = [(path.name, hashlib.sha256(path.read_bytes()).hexdigest()) for path in files]
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
-
-
-def emit_expression(expr):
-    if type(expr) in (bool, int, str):
-        return repr(expr)
-    if 'input' in expr:
-        return 'inputs[' + repr(expr['input']) + ']'
-    if 'rule' in expr:
-        return 'results[' + repr(expr['rule']) + ']'
-    if 'value' in expr:
-        return repr(expr['value'])
-    op = expr['op']
-    args = [emit_expression(arg) for arg in expr['args']]
-    if op == 'not':
-        return '(not ' + args[0] + ')'
-    if op == 'if':
-        return '(' + args[1] + ' if ' + args[0] + ' else ' + args[2] + ')'
-    if op == 'floor_divide':
-        return 'divide(' + ', '.join(args) + ')'
-    return '(' + (' ' + SYMBOLS[op] + ' ').join(args) + ')'
-
-
-def python_source(spec, ordered):
-    runtime = Path(spec_runtime.__file__).read_text(encoding='utf-8')
-    lines = ['# Generated from ' + spec_ir.LANGUAGE + '; edit the canonical specification.',
-             'import json', 'import sys', runtime,
-             'SPEC_SHA256 = ' + repr(spec_ir.spec_hash(spec)),
-             'TOOL_SHA256 = ' + repr(tool_hash()),
-             'INPUTS = ' + repr(spec['inputs']), '', 'def evaluate(inputs):',
-             '    check_inputs(inputs, INPUTS)', '    results = {}', '    constraints = []']
-    unverified = []
-    for rule in ordered:
-        ident, kind = rule['id'], rule['kind']
-        key = repr(ident)
-        if kind == 'review':
-            unverified.append(ident)
-            continue
-        if kind == 'constraint':
-            lines += ['    results[' + key + '] = ' + emit_expression(rule['assert']),
-                      '    constraints.append(results[' + key + '])']
-        elif kind == 'decision':
-            lines += ['    matches = []']
-            for case in rule['cases']:
-                when = emit_expression(case['when'])
-                if rule['hit_policy'] == 'first':
-                    when = 'not matches and (' + when + ')'
-                lines += ['    if ' + when + ':', '        matches.append(lambda: ' + emit_expression(case['then']) + ')']
-            lines += ['    results[' + key + '] = choose(matches, lambda: ' + emit_expression(rule['otherwise'])
-                      + ', ' + repr(rule['hit_policy']) + ', ' + key + ')']
-        else:
-            lines += ['    state = ' + emit_expression(rule['state']), '    event = ' + emit_expression(rule['event']),
-                      '    check_value(state, ' + repr(rule['output']) + ', ' + repr(ident + ' current state') + ')',
-                      '    matches = []']
-            for case in rule['cases']:
-                lines += ['    if state == ' + repr(case['from']) + ' and event == ' + repr(case['event'])
-                          + ' and (' + emit_expression(case['when']) + '):',
-                          '        matches.append(' + repr(case['to']) + ')']
-            lines += ['    results[' + key + '] = transition(matches, state, ' + repr(rule['on_unmatched']) + ', ' + key + ')']
-        if kind != 'constraint':
-            lines += ['    check_value(results[' + key + '], ' + repr(rule['output']) + ', ' + repr(ident + ' output') + ')']
-    lines += ["    return {'results': results, 'constraints_passed': all(constraints), 'unverified': "
-              + repr(sorted(unverified)) + '}', '', "if __name__ == '__main__':",
-              '    try:', '        result = evaluate(json.load(sys.stdin))',
-              '        print(json.dumps(result, ensure_ascii=True, allow_nan=False))',
-              '    except (ValueError, TypeError, KeyError) as error:',
-              "        print(json.dumps({'error': str(error)}, ensure_ascii=True))", '        sys.exit(1)', '']
-    source = '\n'.join(lines)
-    compile(source, '<generated policy>', 'exec')
-    return source
 
 
 def human(value):
@@ -178,7 +105,7 @@ def markdown_source(spec, ordered):
 def render(spec):
     spec = json.loads(spec_ir.canonical(spec))
     ordered = spec_ir.validate(spec)
-    return {'markdown': markdown_source(spec, ordered), 'python': python_source(spec, ordered)}
+    return {'markdown': markdown_source(spec, ordered)}
 
 
 def safe_output(root, name):
@@ -190,34 +117,33 @@ def safe_output(root, name):
     return path
 
 
-def output_paths(root, markdown, python):
-    md, py = safe_output(root, markdown), safe_output(root, python)
-    require(md != py and md.suffix == '.md' and py.suffix == '.py', 'Use distinct .md/.py outputs')
-    return {'markdown': md, 'python': py}
+def output_paths(root, markdown):
+    md = safe_output(root, markdown)
+    require(md.suffix == '.md', 'Use a .md output')
+    return {'markdown': md}
 
 
-def generate(root, spec, markdown, python):
-    outputs, paths = render(spec), output_paths(root, markdown, python)
-    temporary = []
+def write_atomic(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
     try:
-        for key, path in paths.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
-                handle.write(outputs[key].encode('utf-8'))
-                temporary.append((Path(handle.name), path))
-        # Each replace is atomic; this is not a multi-file transaction or editor lock.
-        for source, target in temporary:
-            os.replace(source, target)
+        with temporary:
+            temporary.write(data)
+        os.replace(temporary.name, path)
     finally:
-        for source, _ in temporary:
-            source.unlink(missing_ok=True)
-    return {'spec_sha256': spec_ir.spec_hash(spec), 'tool_sha256': tool_hash(), 'outputs': [markdown, python]}
+        Path(temporary.name).unlink(missing_ok=True)
 
 
-def check(root, spec, markdown, python):
-    outputs, paths = render(spec), output_paths(root, markdown, python)
-    return [path.relative_to(root.resolve()).as_posix() for key, path in paths.items()
-            if not path.is_file() or path.read_bytes() != outputs[key].encode('utf-8')]
+def generate(root, spec, markdown):
+    path = output_paths(root, markdown)['markdown']
+    write_atomic(path, render(spec)['markdown'].encode('utf-8'))
+    return {'spec_sha256': spec_ir.spec_hash(spec), 'tool_sha256': tool_hash(), 'outputs': [markdown]}
+
+
+def check(root, spec, markdown):
+    path = output_paths(root, markdown)['markdown']
+    expected = render(spec)['markdown'].encode('utf-8')
+    return [] if path.is_file() and path.read_bytes() == expected else [markdown]
 
 
 def compare(spec, inputs, actual):

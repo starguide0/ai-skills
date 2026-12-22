@@ -33,12 +33,68 @@ def save(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
 
 
+def _check_schema(value, schema, path):
+    """Validate only the keywords used by the six bundled benchmark schemas."""
+    supported = {'$schema', 'type', 'const', 'enum', 'oneOf', 'anyOf', 'properties', 'required',
+                 'additionalProperties', 'items', 'minItems', 'minimum', 'maximum', 'exclusiveMinimum',
+                 'minLength', 'pattern'}
+    if schema.keys() - supported:
+        raise RuntimeError(f'Unsupported benchmark schema keywords: {schema.keys() - supported}')
+
+    def check(ok, reason):
+        if not ok:
+            raise ValueError(f'{path}: {reason}')
+
+    for keyword in ('oneOf', 'anyOf'):
+        if keyword in schema:
+            matches = 0
+            for branch in schema[keyword]:
+                try:
+                    _check_schema(value, branch, path)
+                except ValueError:
+                    continue
+                matches += 1
+            check(matches == 1 if keyword == 'oneOf' else matches > 0, 'failed ' + keyword)
+    numeric = type(value) in (float, int)
+    if 'type' in schema:
+        types = {'string': str, 'object': dict, 'array': list, 'boolean': bool, 'null': type(None)}
+        kind = schema['type']
+        if kind == 'number':
+            check(numeric, 'expected number')
+        elif kind == 'integer':
+            check(numeric and (type(value) is int or value.is_integer()), 'expected integer')
+        else:
+            check(type(value) is types[kind], 'expected ' + kind)
+    if 'const' in schema:
+        check(value == schema['const'] and isinstance(value, bool) == isinstance(schema['const'], bool),
+              'unexpected constant')
+    if 'enum' in schema:
+        check(value in schema['enum'], 'outside enum')
+    if isinstance(value, dict):
+        check(set(schema.get('required', [])) <= value.keys(), 'missing required fields')
+        for key, child in value.items():
+            rule = schema.get('properties', {}).get(key, schema.get('additionalProperties', True))
+            check(rule is not False, 'unexpected field ' + key)
+            if isinstance(rule, dict):
+                _check_schema(child, rule, path + '.' + key)
+    elif isinstance(value, list):
+        check(len(value) >= schema.get('minItems', 0), 'too few items')
+        if 'items' in schema:
+            for i, item in enumerate(value):
+                _check_schema(item, schema['items'], f'{path}[{i}]')
+    elif isinstance(value, str):
+        check(len(value) >= schema.get('minLength', 0), 'too short')
+        if 'pattern' in schema:
+            check(re.search(schema['pattern'], value), 'invalid format')
+    elif numeric:
+        check(schema.get('minimum', value) <= value <= schema.get('maximum', value), 'out of range')
+        if 'exclusiveMinimum' in schema:
+            check(value > schema['exclusiveMinimum'], 'below exclusive minimum')
+
+
 def validate(value, kind):
-    from jsonschema import Draft202012Validator
     schema = read_json(HERE / 'schemas' / (kind + '.schema.json'))
-    error = next(Draft202012Validator(schema).iter_errors(value), None)
-    if error is not None:
-        raise ValueError(f'{kind} {error.json_path}: {error.message[:600]}')
+    _check_schema(value, schema, kind + ' $')
     return value
 
 

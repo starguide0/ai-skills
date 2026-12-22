@@ -13,7 +13,7 @@ def specification():
 def registration():
  return {'status':'registration','summary':'Establish value policy','registration':{
   'documents':[{'id':'value','path':'specs/value.json','kind':'behavior','depends_on':[],
-   'code':['src/*'],'tests':['tests/*'],'structured':{'markdown':'docs/value.md','python':'src/value_generated.py'}}],
+   'code':['src/*'],'tests':['tests/*'],'structured':{'markdown':'docs/value.md'}}],
   'checks':[{'name':'unit','argv':[sys.executable,'-c',"import runpy; assert runpy.run_path('src/app.py')['value']==2"]}]},
   'candidates':{'specs/value.json':json.dumps(specification())},
   'design_review':{'purpose':'Provide the requested export','edge_cases':'No additional states in scope',
@@ -36,7 +36,7 @@ class BootstrapTests(unittest.TestCase):
  def test_blank_project_waits_for_exact_initial_approval_without_scaffolding(self):
   w=self.engine();w.start('initial','Create an exported value','fixture:request');r=w.advance('initial')
   self.assertEqual(r['phase'],'awaiting_registration',r)
-  for path in ('.sdd/config.json','specs/value.json','src/value_generated.py','.git'):
+  for path in ('.sdd/config.json','specs/value.json','docs/value.md','.git'):
    self.assertFalse((self.root/path).exists(),path)
   w.approve('initial',r['interaction']['token'],'fixture:approval',[])
   self.assertEqual(json.loads((self.root/'specs/value.json').read_text()),specification())

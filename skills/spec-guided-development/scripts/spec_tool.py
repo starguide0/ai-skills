@@ -12,7 +12,38 @@ import project_context
 from spec_runtime import require
 
 
-def run_cases(root, spec, cases, adapter=None, timeout=30):
+def validate_argv(argv):
+    require(isinstance(argv, list) and argv and all(isinstance(arg, str) and arg.strip() and '\\0' not in arg
+                                                   for arg in argv), 'Expected a nonempty array of nonempty strings')
+    return argv
+
+
+def adapter_command(adapter, adapter_argv):
+    if adapter_argv is not None:
+        return validate_argv(adapter_argv)
+    if adapter is None:
+        return None
+    return [sys.executable, '-B', str(adapter)] if Path(adapter).suffix == '.py' else [str(adapter)]
+
+
+def observe(root, argv, inputs, timeout):
+    proc = process_runner.run(argv, cwd=root, input=json.dumps(inputs), capture_output=True,
+                              text=True, encoding='utf-8', timeout=timeout)
+    try:
+        payload = spec_ir.parse_data(proc.stdout)
+        if isinstance(payload, dict):
+            if proc.returncode == 0 and isinstance(payload.get('results'), dict) and 'error' not in payload:
+                return {'results': payload['results']}
+            if proc.returncode == 1 and set(payload) == {'error'} and isinstance(payload['error'], str) and payload['error']:
+                return payload
+    except ValueError:
+        pass
+    raise ValueError(f'Invalid adapter response (exit {proc.returncode}): {proc.stderr[-1000:]} {proc.stdout[-1000:]}')
+
+
+def run_cases(root, spec, cases, adapter=None, adapter_argv=None, timeout=30):
+    argv = adapter_command(adapter, adapter_argv)
+    require(type(timeout) is int and 0 < timeout <= 86400, 'timeout must be 1..86400')
     rules = spec_ir.validate(spec)
     require(isinstance(cases, list) and bool(cases), 'At least one independent case is required')
     results, observed_rules = [], set()
@@ -32,23 +63,17 @@ def run_cases(root, spec, cases, adapter=None, timeout=30):
         except ValueError as exc:
             matches = negative and str(exc) == case['expected_error']
             result = {'passed': matches, 'mechanically_complete': matches, 'observed_error': str(exc)}
-        if adapter is not None:
-            # This executes project code, just like a configured test command. Inspect/trust it first.
-            proc = process_runner.run([sys.executable, '-B', str(adapter)], cwd=root,
-                                      input=json.dumps(case['inputs']), capture_output=True,
-                                      text=True, encoding='utf-8', timeout=timeout)
+        if argv is not None:
             try:
-                payload = json.loads(proc.stdout)
-                if negative:
-                    adapter_pass = proc.returncode == 1 and payload == {'error': case['expected_error']}
-                    compared = {'passed': adapter_pass, 'mechanically_complete': adapter_pass}
+                payload = observe(root, argv, case['inputs'], timeout)
+                if negative or 'error' in payload:
+                    matched = negative and payload == {'error': case['expected_error']}
+                    compared = {'passed': matched, 'mechanically_complete': matched, 'observed': payload}
                 else:
-                    observed = payload.get('results') if isinstance(payload, dict) else None
-                    require(proc.returncode == 0 and isinstance(observed, dict), 'Adapter must succeed with an object containing results')
-                    compared = spec_artifacts.compare(spec, case['inputs'], observed)
+                    compared = spec_artifacts.compare(spec, case['inputs'], payload['results'])
             except (ValueError, TypeError) as exc:
-                compared = {'passed': False, 'mechanically_complete': False, 'error': str(exc),
-                            'stderr': proc.stderr[-4000:], 'stdout': proc.stdout[-4000:]}
+                compared = {'passed': False, 'mechanically_complete': False, 'error': str(exc)}
+            result['reference_passed'] = result['passed']
             result['adapter'] = compared
             result['passed'] = result['passed'] and compared['passed']
             result['mechanically_complete'] = result['mechanically_complete'] and compared['mechanically_complete']
@@ -77,10 +102,7 @@ def main():
         if command == 'check-answer':
             p.add_argument('--answer', required=True)
             p.set_defaults(target='all')
-        if command in ('generate', 'check'):
-            p.add_argument('--markdown', required=True)
-            p.add_argument('--python', required=True)
-        if command == 'preview':
+        if command in ('generate', 'check', 'preview'):
             p.add_argument('--markdown', required=True)
         if command in ('evaluate', 'compare'):
             p.add_argument('--inputs', required=True)
@@ -89,6 +111,7 @@ def main():
         if command == 'cases':
             p.add_argument('--cases', required=True)
             p.add_argument('--adapter')
+            p.add_argument('--adapter-cmd')
             p.add_argument('--timeout', type=int, default=30)
     args = parser.parse_args()
     root = args.root.resolve()
@@ -120,11 +143,11 @@ def main():
         target.write_bytes(spec_artifacts.render(spec)['markdown'].encode('utf-8'))
         return {'preview': args.markdown, 'spec_sha256': spec_ir.spec_hash(spec)}, 0
     if args.command in ('generate', 'check'):
-        outputs = spec_artifacts.output_paths(root, args.markdown, args.python)
+        outputs = spec_artifacts.output_paths(root, args.markdown)
         require(path(args.spec) not in outputs.values(), 'Output cannot overwrite source specification')
         if args.command == 'generate':
-            return spec_artifacts.generate(root, spec, args.markdown, args.python), 0
-        mismatches = spec_artifacts.check(root, spec, args.markdown, args.python)
+            return spec_artifacts.generate(root, spec, args.markdown), 0
+        mismatches = spec_artifacts.check(root, spec, args.markdown)
         return {'current': not mismatches, 'mismatches': mismatches}, int(bool(mismatches))
     if args.command == 'evaluate':
         result = spec_ir.evaluate(spec, read(args.inputs))
@@ -133,7 +156,8 @@ def main():
         result = spec_artifacts.compare(spec, read(args.inputs), read(args.observed))
         return result, 0 if result['mechanically_complete'] else 1
     require(0 < args.timeout <= 86400, 'timeout must be 1..86400')
-    result = run_cases(root, spec, read(args.cases), path(args.adapter) if args.adapter else None, args.timeout)
+    result = run_cases(root, spec, read(args.cases), path(args.adapter) if args.adapter else None,
+                       validate_argv(json.loads(args.adapter_cmd)) if args.adapter_cmd is not None else None, args.timeout)
     return result, 0 if result['mechanically_complete'] else 1
 
 

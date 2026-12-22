@@ -59,7 +59,7 @@ def verification_review_schema():
 
 
 def registration_schema(paths=None):
-    structured=obj({'markdown':{'type':'string'},'python':{'type':'string'},
+    structured=obj({'markdown':{'type':'string'},'adapter_argv':{'type':['array','null'],'items':{'type':'string'}},
                     'cases':{'type':['string','null']},'adapter':{'type':['string','null']}})
     owner=obj({'id':{'type':'string'},'path':{'type':'string'},'kind':{'type':'string'},
                'depends_on':strings(),'code':strings(),'tests':strings(),'structured':structured})
@@ -141,8 +141,8 @@ def worker_prompt(role,context):
       'needs_decision without edits. For initial entry, build a registration proposal instead of a plan. '
       'For a necessary new owner in an existing project, registration only adds owners/checks; never alters existing definitions. '
       'Registration candidates are path/content records containing valid sdd-ir/1 JSON text. '
-      'Generated views do not replace canonical JSON. Set cases/adapter null together when no existing application binding exists; '
-      'such owners have no sdd-ir executable application check. Declare actual checks or later manual criteria. '
+      'Generated views do not replace canonical JSON. Use null for absent cases, adapter or adapter_argv. Adapters require cases. Pin source with adapter and set adapter_argv for custom execution. '
+      'Owners without an adapter command or file have no application observation. Declare actual checks or later manual criteria. '
       'Never scaffold application code, adapters or tests during discovery. Inspect observations without treating them as accepted policy. '
       'Initial canonical knowledge must include every resolved decision under its stable question ID as an accepted knowledge decision, '
       'with a source whose reference exactly matches the actual answer evidence. Preserve the selected business outcome; '
@@ -155,7 +155,7 @@ def worker_prompt(role,context):
       'Follow the supplied language grammar exactly, not an invented generic spec format. The format example is syntax only. '
       'registration contains additions only: do not repeat existing documents or checks from CONTEXT.registration. '
       'All owner paths and code/tests mappings are project-relative POSIX paths. External check commands are not local test mappings; '
-      'use an empty tests mapping when there are no project-local tests. Generated Python must be covered by the owner code mapping. '
+      'use an empty tests mapping when there are no project-local tests. '
       'Do not use defer as an option ID; it is reserved for the user answer control.\n'+
       json.dumps(policy,ensure_ascii=True)+'\nCONTEXT:\n'+
       json.dumps(context,ensure_ascii=True))

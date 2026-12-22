@@ -134,7 +134,6 @@ python -m venv .venv
       "tests": ["tests/billing/*"],
       "structured": {
         "markdown": "docs/billing.md",
-        "python": "src/billing/policy_generated.py",
         "cases": "tests/billing/cases.json",
         "adapter": "src/billing/adapter.py"
       }
@@ -315,7 +314,7 @@ flowchart TD
 
 ## 기존 스펙의 누락을 막는 방법
 
-`prepare`는 수정 전 JSON을 비교 기준으로 보존합니다. 규칙·입력 제한뿐 아니라 업무 의미, 결정 이유, 근거와 관계의 추가·수정·삭제도 변경 목록으로 보여줍니다. 에이전트는 의도하지 않은 삭제를 복구하고, 의도한 변경은 사람에게 확인받은 뒤 해당 변경 ID와 이유를 계획에 기록합니다. 기록이 빠지면 `record-approval`이 JSON·생성 코드 반영 전에 중단합니다.
+`prepare`는 수정 전 JSON을 비교 기준으로 보존합니다. 규칙·입력 제한뿐 아니라 업무 의미, 결정 이유, 근거와 관계의 추가·수정·삭제도 변경 목록으로 보여줍니다. 에이전트는 의도하지 않은 삭제를 복구하고, 의도한 변경은 사람에게 확인받은 뒤 해당 변경 ID와 이유를 계획에 기록합니다. 기록이 빠지면 `record-approval`이 JSON·Markdown 반영 전에 중단합니다.
 
 예를 들어 최소 요청 인원 조건을 삭제했다면, 기존 정상 예약 테스트가 모두 통과해도 그 삭제가 승인 범위에 없으면 진행하지 못합니다. 재승인할 때도 최초 비교 기준을 유지합니다. 이미 채택한 지식을 보존하는 기능이며, 처음부터 기록되지 않은 지식은 AI와 사람이 확인해야 합니다. 프로젝트에 필요한 정보 범위는 먼저 합의하고 필요한 소유 파일만 만듭니다.
 
@@ -378,7 +377,15 @@ flowchart TD
 
 배열·컬렉션 연산과 런타임 null은 아직 지원하지 않습니다. 해당 요구의 업무 의미·미정 사항은 기록할 수 있지만, 실행 가능한 것으로 표시해서는 안 됩니다. 필요한 외부 규격·검증기를 프로젝트에 연결하거나 언어 확장이 필요합니다.
 
-생성기는 같은 명세에서 같은 Python 정책 코드와 Markdown을 만듭니다. 주변 DB·외부 API·화면 연결 코드는 구현 에이전트가 작성합니다. 관측 어댑터는 실제 서비스의 반환값과 처리 후 상태를 읽어 명세의 결과와 대조해야 합니다. 기대 결과를 그대로 반환하는 어댑터는 서비스 검증의 근거가 되지 않습니다.
+SDD는 정본 JSON에서 사람이 읽는 Markdown만 생성합니다. 애플리케이션은 선택한 언어로 업무 규칙과 DB·외부 API·화면 연결을 구현합니다. 관측 어댑터는 실제 서비스의 반환값과 처리 후 상태를 읽어 명세의 결과와 대조해야 합니다. 기대 결과를 그대로 반환하는 어댑터는 서비스 검증의 근거가 되지 않습니다.
+
+## 언어별 구현의 공통 검증 절차
+
+`structured.markdown`은 필수입니다. `cases`를 등록하면 독립 기대값과 명세를 대조합니다. 실제 구현도 검증할 때는 `adapter`에 보호할 소스 경로를 넣고, 실행 방법이 다르면 `adapter_argv`에 예를 들어 `["node", "src/adapter.ts"]` 또는 `["./build/adapter"]`를 지정합니다. 명령만 등록하면 해당 소스가 자동으로 A3 보호 대상에 들어가지는 않습니다.
+
+1. `spec_tdd.py derive --cases ...`로 누락된 경계·분기·전이를 찾습니다. 업무 기대값은 승인된 요구에서 독립적으로 확정하고, 미리보기는 참고만 합니다.
+2. 구현 전에 `spec_tdd.py check-red`로 새 테스트가 의도한 이유로 실패하는지 확인합니다. 이미 정상인 예제에서는 Red 확인이 실패하는 것이 정상입니다.
+3. 구현 후 고정 사례와 `spec_tdd.py diff-test`로 결과를 대조합니다. 동시성·재시도·롤백 등은 각 언어의 통합 테스트로 검증합니다. [CLI 사용법](references/executable-specifications.md#language-independent-tdd)을 참고하세요.
 
 ## 예약 예제로 실행하기
 
@@ -389,8 +396,12 @@ $specExample = (Resolve-Path 'skills/spec-guided-development/examples/executable
 $specTool = (Resolve-Path 'skills/spec-guided-development/scripts/spec_tool.py').Path
 python $specTool --root $specExample validate --spec specs/booking.json
 python $specTool --root $specExample context --spec specs/booking.json --target rule:capacity
-python $specTool --root $specExample generate --spec specs/booking.json --markdown docs/booking.md --python src/policy_generated.py
+python $specTool --root $specExample generate --spec specs/booking.json --markdown docs/booking.md
+python $specTool --root $specExample check --spec specs/booking.json --markdown docs/booking.md
 python $specTool --root $specExample cases --spec specs/booking.json --cases tests/cases.json --adapter src/adapter.py
+$tdd = (Resolve-Path 'skills/spec-guided-development/scripts/spec_tdd.py').Path
+python -B $tdd --root $specExample derive --spec specs/booking.json --cases tests/cases.json
+python -B $tdd --root $specExample diff-test --spec specs/booking.json --adapter src/adapter.py --count 100 --seed 42
 ```
 
 예제는 요구·이유를 담은 명시적인 예제 자료와 연결됩니다. 정상 예약·잔여 인원 경계·인원 부족·대기·재확인·잘못된 타입과 인원 0·음수·알 수 없는 상태를 독립 기대값으로 검사합니다. 이 예제 정책은 실제 프로젝트에 승인된 정책이 아닙니다.

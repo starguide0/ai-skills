@@ -67,7 +67,6 @@ def _make_dual_structured_repo(tc, *, shared_deps=None, extra_checks=None, doc_b
         (root / 'src').mkdir(parents=True, exist_ok=True)
         (root / ('specs/' + doc_id + '.json')).write_bytes((json.dumps(spec, indent=2) + '\n').encode('utf-8'))
         (root / ('docs/' + doc_id + '.md')).write_bytes(rendered['markdown'].encode('utf-8'))
-        (root / ('src/' + doc_id.replace('-', '_') + '_generated.py')).write_bytes(rendered['python'].encode('utf-8'))
     f.put('src/app_a.py', 'VALUE_A = 1\n')
     f.put('src/app_b.py', 'VALUE_B = 1\n')
     f.put('tests/test_a.py', 'import sys\nsys.exit(0)\n')
@@ -87,14 +86,14 @@ def _make_dual_structured_repo(tc, *, shared_deps=None, extra_checks=None, doc_b
                 'id': 'doc-a', 'path': 'specs/doc-a.json', 'kind': 'behavior',
                 'depends_on': [], 'code': ['src/app_a.py', 'src/*'], 'tests': ['tests/test_a.py'],
                 'structured': {
-                    'markdown': 'docs/doc-a.md', 'python': 'src/doc_a_generated.py',
+                    'markdown': 'docs/doc-a.md',
                 },
             },
             {
                 'id': 'doc-b', 'path': 'specs/doc-b.json', 'kind': 'behavior',
-                'depends_on': list(doc_b_depends_on), 'code': ['src/app_b.py', 'src/doc_b_generated.py'], 'tests': ['tests/test_b.py'],
+                'depends_on': list(doc_b_depends_on), 'code': ['src/app_b.py'], 'tests': ['tests/test_b.py'],
                 'structured': {
-                    'markdown': 'docs/doc-b.md', 'python': 'src/doc_b_generated.py',
+                    'markdown': 'docs/doc-b.md',
                 },
             },
         ],
@@ -655,8 +654,8 @@ class B2SharedDependenciesTests(unittest.TestCase):
                 {'id': 'doc-a', 'unchanged': True, 'preview': 'docs/doc-a.md', 'criteria': ['c1']},
                 {'id': 'doc-b', 'unchanged': True, 'preview': 'docs/doc-b.md', 'criteria': ['c1']},
             ],
-            'scope': ['specs/doc-a.json', 'docs/doc-a.md', 'src/doc_a_generated.py',
-                      'specs/doc-b.json', 'docs/doc-b.md', 'src/doc_b_generated.py', 'src/app_a.py', 'tests/test_a.py'],
+            'scope': ['specs/doc-a.json', 'docs/doc-a.md',
+                      'specs/doc-b.json', 'docs/doc-b.md', 'src/app_a.py', 'tests/test_a.py'],
             'criteria': [{'id': 'c1', 'description': 'Doc A passes', 'checks': ['check-a']}],
             'regression_checks': [],
         }))
@@ -677,7 +676,7 @@ class B2SharedDependenciesTests(unittest.TestCase):
         f.put('.sdd/changes/b2-t6/proposal.json', json.dumps({'summary': 'x'}))
         f.put('.sdd/changes/b2-t6/plan.json', json.dumps({
             'version': 1, 'documents': [{'id': 'doc-a', 'unchanged': True, 'preview': 'docs/doc-a.md', 'criteria': ['c1']}],
-            'scope': ['specs/doc-a.json', 'docs/doc-a.md', 'src/doc_a_generated.py', 'src/app_a.py'],
+            'scope': ['specs/doc-a.json', 'docs/doc-a.md', 'src/app_a.py'],
             'criteria': [{'id': 'c1', 'description': 'a', 'checks': ['check-a']}], 'regression_checks': [],
         }))
         err = f.cli('prepare', '--change', 'b2-t6', '--proposal', '.sdd/changes/b2-t6/proposal.json',
@@ -729,10 +728,10 @@ class B2SharedDependenciesTests(unittest.TestCase):
             'explanation': 'Registering independent new owner value',
         }
         # Avoid colliding with doc-a's src/* or check names.
-        reg['registration']['documents'][0]['code'] = ['src/value_mod.py', 'src/value_generated.py']
+        reg['registration']['documents'][0]['code'] = ['src/value_mod.py']
         reg['registration']['documents'][0]['tests'] = ['tests/test_value.py']
         reg['registration']['documents'][0]['structured'] = {
-            'markdown': 'docs/value.md', 'python': 'src/value_generated.py',
+            'markdown': 'docs/value.md',
         }
         reg['registration']['checks'] = [{'name': 'value-unit', 'argv': [sys.executable, '-c', 'pass']}]
 
@@ -756,7 +755,7 @@ class B2SharedDependenciesTests(unittest.TestCase):
         f.put('.sdd/changes/' + ident + '/plan.json', json.dumps({
             'version': 1,
             'documents': [{'id': 'doc-a', 'unchanged': True, 'preview': 'docs/doc-a.md', 'criteria': ['c1']}],
-            'scope': scope if scope is not None else ['specs/doc-a.json', 'docs/doc-a.md', 'src/doc_a_generated.py', 'src/app_a.py', 'tests/test_a.py'],
+            'scope': scope if scope is not None else ['specs/doc-a.json', 'docs/doc-a.md', 'src/app_a.py', 'tests/test_a.py'],
             'criteria': [{'id': 'c1', 'description': 'Doc A passes', 'checks': ['check-a']}],
             'regression_checks': [] if regression_checks is None else regression_checks,
         }))

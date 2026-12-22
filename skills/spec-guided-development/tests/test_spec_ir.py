@@ -144,9 +144,7 @@ class SpecificationTests(unittest.TestCase):
                      'output': {'type': 'boolean' if type(expected) is bool else 'integer'},
                      'hit_policy': 'unique', 'cases': [], 'otherwise': {'op': op, 'args': args}}]}
                 self.assertEqual(self.ir.evaluate(spec, {})['results']['result'], expected)
-                namespace = {}
-                exec(compile(spec_artifacts.render(spec)['python'], '<operator>', 'exec'), namespace)
-                self.assertEqual(namespace['evaluate']({})['results']['result'], expected)
+                self.assertEqual(set(spec_artifacts.render(spec)), {'markdown'})
 
     def test_duplicate_json_keys_and_nonfinite_values_are_rejected(self):
         import tempfile

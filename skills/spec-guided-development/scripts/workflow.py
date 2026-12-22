@@ -971,7 +971,7 @@ class Workflow:
                     changes = spec_changes.compare(old['structured_baselines'][doc['id']], spec)
                     valid_ids = {item['change_id'] for item in changes}
                     entry['accepted_spec_changes'] = [a for a in previous[doc['id']]['accepted_spec_changes'] if a['change_id'] in valid_ids]
-                scope.update(doc['structured'][k] for k in ('markdown', 'python'))
+                scope.add(doc['structured']['markdown'])
                 scope.add(doc['path'])
             entries.append(entry)
         sdd.write_json(sdd.safe(self.root, base + '/proposal.json'),

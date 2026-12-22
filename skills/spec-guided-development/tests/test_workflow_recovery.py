@@ -112,7 +112,7 @@ class StructuredTests(unittest.TestCase):
  def test_core_expected_binding_rejects_before_generated_writes(self):
   self.f.prepare()
   self.f.cli('record-approval','--change','retention','--evidence','fixture:approval','--expected-binding','wrong',expected=1)
-  self.assertFalse((self.root/'src/policy_generated.py').exists())
+  self.assertFalse((self.root/'docs/booking.md').exists())
  def test_structured_spec_approval_acknowledges_exact_delta_before_implementation(self):
   candidate=copy.deepcopy(self.spec);candidate['inputs']['requested']['minimum']=2;calls=[]
   proposal={'status':'plan','summary':'Change minimum request','risk':'low',
@@ -132,7 +132,7 @@ class StructuredTests(unittest.TestCase):
   ids=[v for values in r['interaction']['pending_changes'].values() for v in values]
   w.approve('structured',r['interaction']['token'],'fixture:approval',ids)
   self.assertEqual(json.loads((self.root/'specs/booking.json').read_text()),candidate)
-  self.assertTrue((self.root/'src/policy_generated.py').is_file())
+  self.assertTrue((self.root/'docs/booking.md').is_file())
   result=w.advance('structured');self.assertEqual(result['phase'],'completed',result);self.assertEqual(calls,['plan'])
 
 if __name__=='__main__':unittest.main()

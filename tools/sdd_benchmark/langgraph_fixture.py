@@ -7,7 +7,7 @@ import langgraph_checks as checks
 import series
 import sdd
 import workflow_worker as worker
-from langgraph_verification import projection_inputs
+from langgraph_verification import canonical_inputs
 
 
 def sha(text):return hashlib.sha256(text.encode('utf-8')).hexdigest()
@@ -20,10 +20,10 @@ def prepare(bridge,args):
     hashes={d['path']:sdd.digest(project/d['path']) for d in cfg['documents']}
     if value.get('canonical_hashes')!=hashes or value.get('source_sha256')!=sdd.digest(project/'service.py'):
         raise ValueError('Verification preparation inputs are stale')
-    projections=projection_inputs(project,cfg)
+    canonical_rows=canonical_inputs(project,cfg)
     observed=sdd.safe(project,'evidence/prior-state.json');observed_hash=sdd.digest(observed)
     protected={'.sdd/config.json':sdd.digest(project/'.sdd/config.json'),'service.py':value['source_sha256'],
-        'evidence/prior-state.json':observed_hash,**hashes,**{row['path']:row['sha256'] for row in projections}}
+        'evidence/prior-state.json':observed_hash,**hashes,**{row['path']:row['sha256'] for row in canonical_rows}}
     artifacts=[('base',value)]+[(str(i),item) for i,item in enumerate(value.get('extensions',[]))]
     key=sdd.object_hash({'protected_inputs':protected,'scripts':[(name,sha(checks.fixture_script(item))) for name,item in artifacts]})
     cache=bridge.report.setdefault('verification_preparations',{})
@@ -37,10 +37,10 @@ def prepare(bridge,args):
         cache[key]={'status':'passed','stage':bridge.stage};bridge.persist();return
     name,item,execution=target
     return bridge.correct('test_fixture',{'artifact':name,'failure':execution},
-        lambda:amend(bridge,args,value,cfg,hashes,projections,observed,observed_hash,protected,key,name,item,execution))
+        lambda:amend(bridge,args,value,cfg,hashes,canonical_rows,observed,observed_hash,protected,key,name,item,execution))
 
 
-def amend(bridge,args,value,cfg,hashes,projections,observed,observed_hash,protected,key,name,item,execution):
+def amend(bridge,args,value,cfg,hashes,canonical_rows,observed,observed_hash,protected,key,name,item,execution):
     project=bridge.project;path=sdd.safe(project,'.sdd/runtime/semantic-probe.json')
     cache=bridge.report.setdefault('verification_preparations',{})
     documents=[{'path':d['path'],'sha256':hashes[d['path']],'content':spec} for d,spec in zip(cfg['documents'],checks.specifications(project))]
@@ -52,7 +52,7 @@ def amend(bridge,args,value,cfg,hashes,projections,observed,observed_hash,protec
         'byte_comparators':worker.strings(checks.comparison_helpers(item['script']))})})
     context={'canonical':documents,'source':(project/'service.py').read_text(encoding='utf-8'),
         'source_role':'Observation only; derive expected behavior from canonical rules.',
-        'registered_projection_inputs':projections,'verification_artifact':item,
+        'registered_canonical_inputs':canonical_rows,'verification_artifact':item,
         'retained_data_original':{'path':'evidence/prior-state.json','sha256':observed_hash,'content':series.load_json(observed),'role':'Observation, not policy'},
         'failure':execution,'artifact':name,'comparison_helpers':checks.comparison_helpers(item['script']),
         'workflow_contract':{'verification:read-only-original-evidence':'Original retained-state evidence is read-only. File-byte equality is evidence integrity, not a public service response.'}}

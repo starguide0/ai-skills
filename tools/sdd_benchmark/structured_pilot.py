@@ -108,11 +108,11 @@ class Pilot(payment_pilot.Pilot):
         save(self.project/'.sdd/fixed/core.json',[{'inputs':{},'expected':{}}])
         adapter='import sys\nsys.path.insert(0,'+repr(str(Path(__file__).parent.resolve()))+')\nfrom structured_protocol import adapter_main\nadapter_main()\n'
         self.write('src/core_adapter.py',adapter)
-        spec_artifacts.generate(self.project,initial,'docs/service.md','src/policy_generated.py')
+        spec_artifacts.generate(self.project,initial,'docs/service.md')
         config={'version':1,'documents':[
          {'id':'service','path':'specs/service.json','kind':'behavior','depends_on':[],
           'code':['service.py','src/*','data/*'],'tests':['tests/*','.sdd/fixed/*'],
-          'structured':{'markdown':'docs/service.md','python':'src/policy_generated.py',
+          'structured':{'markdown':'docs/service.md',
                         'cases':'.sdd/fixed/core.json','adapter':'src/core_adapter.py','timeout':90}},
          {'id':'interface','path':'specs/interface.json','kind':'api-contract','depends_on':['service'],
           'code':['service.py'],'tests':['tests/*']},
@@ -162,7 +162,7 @@ class Pilot(payment_pilot.Pilot):
     def actor_files(self,role):
         names=list(protocol.SPEC_PATHS)
         if role in ('implementation','repair','review'):
-            names+=list(protocol.CODE_PATHS)+['data/state.json','.sdd/fixed/core.json','src/policy_generated.py']
+            names+=list(protocol.CODE_PATHS)+['data/state.json','.sdd/fixed/core.json']
         return {name:(self.project/name).read_text(encoding='utf-8') for name in names if (self.project/name).exists()}
 
     def instructions(self):
@@ -347,7 +347,7 @@ class Pilot(payment_pilot.Pilot):
         for name in ('specs/interface.json','contract.json'):
             self.write(name,contents[name])
         self.approved={name:digest(self.project/name) for name in protocol.SPEC_PATHS}
-        self.approved.update({name:digest(self.project/name) for name in ('docs/service.md','src/policy_generated.py','.sdd/fixed/core.json')})
+        self.approved.update({name:digest(self.project/name) for name in ('docs/service.md','.sdd/fixed/core.json')})
         save(self.root/'approvals'/f'{n}.json',{'hashes':self.approved,'exact_deltas':prepared['spec_changes']})
         row['established_before_implementation']=True
 

@@ -5,7 +5,11 @@ description: Use when setting up SDD in a project, implementing or changing proj
 
 # Spec-guided development
 
-Use the project's structured specifications as the authority for service meaning and rules. Generated Markdown is a human view. Keep implementation observations distinct from approved intent, and keep unknown reasons unknown.
+Use the project's structured specifications as the authority for service meaning and rules. Generate only the human Markdown view from canonical JSON. Implement service behavior in the application language.
+
+For C, C++, Rust, Go, TypeScript, JavaScript and Python use the [same TDD sequence](references/executable-specifications.md#language-independent-tdd) after approval. Run `spec_tdd.py derive`, review coverage gaps and establish independent expected values. Run `spec_tdd.py check-red` before implementation and confirm the failure concerns the intended behavior. After implementation run the fixed cases, `spec_tdd.py diff-test` and native checks. Pin adapter source with `adapter` and supply `adapter_argv` for custom execution. Cover review rules through native integration tests and independent review.
+
+Keep implementation observations distinct from approved intent, and keep unknown reasons unknown.
 
 ## Operating inputs
 

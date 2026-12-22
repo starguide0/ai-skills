@@ -203,6 +203,10 @@ def spec_hash(spec):
 
 
 def read_data(path):
+    return parse_data(path.read_text(encoding='utf-8-sig'))
+
+
+def parse_data(data):
     def pairs(items):
         result = {}
         for key, value in items:
@@ -211,7 +215,7 @@ def read_data(path):
         return result
     def constant(value):
         raise ValueError('Non-finite JSON number: ' + value)
-    return json.loads(path.read_text(encoding='utf-8-sig'), object_pairs_hook=pairs, parse_constant=constant)
+    return json.loads(data, object_pairs_hook=pairs, parse_constant=constant)
 
 
 def read_spec(path):
@@ -249,7 +253,8 @@ def eval_expression(expr, inputs, results):
     return functions[op]()
 
 
-def evaluate(spec, inputs):
+def evaluate(spec, inputs, *, trace=None):
+    """Optionally record selected cases without changing the evaluation result."""
     ordered = validate(spec)
     check_inputs(inputs, spec['inputs'])
     results, unverified, constraints = {}, [], []
@@ -265,8 +270,10 @@ def evaluate(spec, inputs):
             constraints.append(result)
         elif kind == 'decision':
             matches = []
+            selected = None
             for case in rule['cases']:
                 if expr(case['when']):
+                    selected = case['id']
                     matches.append(lambda case=case: expr(case['then']))
                     if rule['hit_policy'] == 'first':
                         break
@@ -274,10 +281,21 @@ def evaluate(spec, inputs):
         else:
             state, event = expr(rule['state']), expr(rule['event'])
             check_value(state, rule['output'], ident + ' current state')
-            matches = [case['to'] for case in rule['cases']
+            if trace is not None:
+                trace[ident] = {'state': state, 'event': event}
+            matches = [case for case in rule['cases']
                        if state == case['from'] and event == case['event'] and expr(case['when'])]
-            result = transition(matches, state, rule['on_unmatched'], ident)
+            result = transition([case['to'] for case in matches], state, rule['on_unmatched'], ident)
+            selected = matches[0]['id'] if matches else None
         if kind != 'constraint':
             check_value(result, rule['output'], ident + ' output')
+        if trace is not None:
+            if kind == 'constraint':
+                trace[ident] = {'passed': result}
+                assertion = rule['assert']
+                if isinstance(assertion, dict) and assertion.get('op') in ('lt', 'lte', 'gt', 'gte', 'eq', 'ne'):
+                    trace[ident]['equal'] = expr(assertion['args'][0]) == expr(assertion['args'][1])
+            else:
+                trace.setdefault(ident, {})['case'] = selected
         results[ident] = result
     return {'results': results, 'constraints_passed': all(constraints), 'unverified': sorted(unverified)}

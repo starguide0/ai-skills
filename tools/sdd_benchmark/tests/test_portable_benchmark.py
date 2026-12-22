@@ -61,3 +61,14 @@ print(json.dumps({'version':1,'kind':kind,'message':'submitted','files':files}))
     def test_response_schema_rejects_unknown_kind(self):
         with self.assertRaises(ValueError):
             bench.validate({'version': 1, 'kind': 'approve', 'message': 'invalid'}, 'response')
+
+    def test_bundled_schema_constraints(self):
+        adapter = {'id': 'example', 'version': 1, 'argv': ['node', 'app.ts'], 'timeout': 30}
+        for change in [{'version': True}, {'argv': ['node']}, {'argv': ['node', '']},
+                       {'id': '/bad'}, {'extra': True}, {'timeout': 3601}, {'timeout': 1.5}]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                bench.validate({**adapter, **change}, 'adapter')
+        with self.assertRaises(ValueError):
+            bench.validate({'results': {'a': {'status': 'unknown', 'evidence': 'example'}}}, 'result')
+        with self.assertRaises(RuntimeError):
+            bench._check_schema({}, {'unimplemented': True}, '$')

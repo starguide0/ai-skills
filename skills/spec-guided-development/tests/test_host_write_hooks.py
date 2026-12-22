@@ -106,7 +106,6 @@ class HostWriteHooksTests(unittest.TestCase):
             'src/brand_new_module.py',   # managed_code (new file matching src/*)
             'specs/booking.json',        # canonical_or_control (spec)
             'docs/booking.md',           # canonical_or_control (derived markdown)
-            'src/policy_generated.py',   # canonical_or_control (derived python)
             '.sdd/config.json',          # canonical_or_control (control dotfile)
             '.agents/hooks.json',        # canonical_or_control (antigravity hook)
             '.claude/settings.json',     # canonical_or_control (claude settings)
