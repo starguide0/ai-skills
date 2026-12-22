@@ -50,7 +50,7 @@ def load(cfg):
     require(isinstance(value,dict) and set(value)<=set(default),'Unknown workflow setting')
     result=copy.deepcopy(default)
     for key,items in value.items():
-        if key in ('models','limits'):
+        if key in ('models','limits','diff_test'):
             require(isinstance(items,dict) and set(items)<=set(default[key]),'Unknown workflow '+key)
             if key=='models':
                 for role,settings in items.items():
@@ -59,6 +59,15 @@ def load(cfg):
             else:result[key].update(items)
         else:result[key]=copy.deepcopy(items)
     require(type(result['version']) is int and result['version']==1 and type(result['enabled']) is bool,'Invalid workflow version/enabled')
+    from spec_tdd import ENVIRONMENTS
+    require(result['tdd_mode'] in ('off', 'red_green'), 'Invalid tdd_mode')
+    envs = result['app_environments']
+    require(isinstance(envs, list) and all(isinstance(e, str) and e in ENVIRONMENTS for e in envs)
+            and len(envs) == len(set(envs)), 'Invalid app_environments')
+    diff = result['diff_test']
+    require(type(diff['enabled']) is bool and type(diff['include_invalid']) is bool
+            and type(diff['count']) is int and diff['count'] >= 0 and type(diff['seed']) is int,
+            'Invalid diff_test settings')
     for key,(low,high) in LIMITS.items():
         v=result['limits'][key];require(type(v) is int and low<=v<=high,'Invalid limit: '+key)
     for role,settings in result['models'].items():
@@ -103,7 +112,7 @@ def decide(policy,facts):
 def fingerprint(policy, trust_identity=None):
     folder=Path(__file__).parent
     names=('workflow_rules.py','workflow.py','workflow_graph.py','workflow_worker.py','workflow_chat.py','workflow_questions.py','workflow_registration.py','workflow_content_review.py','trust_baseline.py','write_guard.py','sdd.py','pipeline.py','codex_review.py','model_settings.py',
-           'process_runner.py','freshness.py','hooks.py','spec_artifacts.py','spec_ir.py','spec_runtime.py','spec_tool.py','spec_tdd.py',
+           'process_runner.py','freshness.py','hooks.py','spec_artifacts.py','spec_ir.py','spec_runtime.py','spec_tool.py','spec_tdd.py','spec_kdt.py','spec_adapters.py','sdd_ci.py',
            'spec_integration.py','spec_changes.py','spec_content.py','project_context.py')
     import workflow_policy
     import workflow_graph

@@ -5,7 +5,7 @@ from typing import TypedDict
 
 from spec_runtime import require
 
-PHASES=('planning','registering','establishing','implementing','verifying','reviewing','repairing','completing')
+PHASES=('planning','registering','establishing','test_authoring','verify_red','implementing','verifying','reviewing','repairing','completing')
 WAITING={'awaiting_decision','awaiting_registration','awaiting_approval','awaiting_manual','awaiting_completion','awaiting_agent'}
 TERMINAL={'blocked','completed','setup_complete'}
 MAX_TRANSITIONS=30
@@ -20,8 +20,8 @@ def runtime_identity():
     try:
         return {name:importlib.metadata.version(name) for name in
                 ('langgraph','langgraph-checkpoint','langgraph-checkpoint-sqlite','langchain-core','langsmith')}
-    except importlib.metadata.PackageNotFoundError as exc:
-        raise ValueError('Install requirements-workflow.txt into the Python environment used for workflow.py') from exc
+    except importlib.metadata.PackageNotFoundError:
+        return {'scheduler': 'stdlib'}
 
 
 def build(engine,checkpointer):
@@ -82,8 +82,26 @@ def inspection(engine,ident):
         return {'interrupted':any(task.interrupts for task in state.tasks),'next':list(state.next)}
 
 
+ESTABLISHMENT_BOUNDARIES = ('planning', 'test_authoring', 'verify_red', 'implementing', 'verifying')
+
+
+def run_local(engine, ident, establishment_only):
+    # run.json is the durable phase cursor. Only guarded APIs can leave a waiting state.
+    for _ in range(MAX_TRANSITIONS):
+        job, _ = engine.checked(ident)
+        phase = job['phase']
+        if phase in TERMINAL or phase in WAITING or (establishment_only and phase in ESTABLISHMENT_BOUNDARIES):
+            return
+        require(phase in PHASES, 'Unknown workflow phase: ' + str(phase))
+        if engine.step(ident, phase) in TERMINAL | WAITING:
+            return
+    engine.block(ident, engine.load(ident)['phase'], ValueError('Workflow transition budget exhausted'))
+
+
 def run(engine,ident,force_resume=False,establishment_only=False):
     """Caller owns the request OS guard. No daemon, global service, or model provider is added."""
+    if runtime_identity().get('scheduler') == 'stdlib':
+        return run_local(engine, ident, establishment_only)
     from langgraph.types import Command
     from langgraph.errors import GraphRecursionError
     job,_=engine.checked(ident)
@@ -101,7 +119,7 @@ def run(engine,ident,force_resume=False,establishment_only=False):
         else:
             argument={'ident':ident,'phase':job['phase']}
         try:
-            options={'interrupt_before':['planning','implementing','verifying']} if establishment_only else {}
+            options={'interrupt_before':list(ESTABLISHMENT_BOUNDARIES)} if establishment_only else {}
             graph.invoke(argument,config=config,durability='sync',**options)
         except GraphRecursionError as exc:
             engine.block(ident,engine.load(ident)['phase'],exc)

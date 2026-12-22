@@ -95,6 +95,9 @@ def main():
     for command in ('validate', 'diff', 'context', 'check-answer', 'impact', 'preview', 'generate', 'check', 'evaluate', 'compare', 'cases'):
         p = sub.add_parser(command)
         p.add_argument('--spec', required=True)
+        if command == 'impact':
+            p.add_argument('--config')
+            p.add_argument('--cross-doc', action='store_true')
         if command == 'diff':
             p.add_argument('--previous', required=True)
         if command in ('context', 'check-answer', 'impact'):
@@ -127,7 +130,11 @@ def main():
     if args.command == 'context':
         return project_context.query(spec, args.target, root), 0
     if args.command == 'impact':
-        return project_context.impact(spec, [args.target]), 0
+        result = project_context.impact(spec, [args.target])
+        if args.config or args.cross_doc:
+            cfg = read(args.config or '.sdd/config.json')
+            result['cross_document_impact'] = project_context.cross_document_impact(cfg, args.spec)
+        return result, 0
     if args.command == 'check-answer':
         result = project_context.check_answer(spec, project_context.query(spec, args.target, root), read(args.answer))
         return result, 0 if result['valid'] else 1

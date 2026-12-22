@@ -140,7 +140,7 @@ def collect_disk_targets(root, cfg, extra_protected=(), required_checks=()):
         doc['id']: {'path': doc['path'], 'sha256': sdd.digest(sdd.safe(resolved, doc['path']))}
         for doc in cfg['documents']
     }
-    protected_names = set()
+    protected_names = sdd.knowledge_paths(cfg)
     for doc in spec_integration.documents(cfg):
         for key in ('cases', 'adapter'):
             if key in doc['structured']:
@@ -294,7 +294,7 @@ def verify(root, cfg=None, *, trust_mode=None, trust_manifest=None, baselines_di
         if sdd.digest(file_path) not in valid_shas:
             mismatches.append({'path': name, 'reason': 'protected_input_modified'})
     # Also ensure newly added structured cases/adapters or evidence_files are not silently outside manifest.
-    current_auto_protected = set()
+    current_auto_protected = sdd.knowledge_paths(cfg)
     for doc in spec_integration.documents(cfg):
         for key in ('cases', 'adapter'):
             if key in doc['structured']:

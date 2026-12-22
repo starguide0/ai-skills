@@ -36,6 +36,7 @@ def _path_sets(root, cfg, *, state=None, trust_kwargs=None, extra_artifacts=()):
     canonical_control = (
         set(CONTROL_PATHS)
         | {doc['path'] for doc in cfg.get('documents', [])}
+        | sdd.knowledge_paths(cfg)
         | sdd.spec_integration.derived_paths(cfg)
         | set(extra_artifacts)
     )

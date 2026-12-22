@@ -159,6 +159,13 @@ def worker_prompt(role,context):
       'Do not use defer as an option ID; it is reserved for the user answer control.\n'+
       json.dumps(policy,ensure_ascii=True)+'\nCONTEXT:\n'+
       json.dumps(context,ensure_ascii=True))
+    if context.get('phase') == 'test_authoring':
+        prompt = ('Author the planned tests only. Exercise the requested behavior using independent expected '
+                  'values. Submit edits for each allowed test. The coordinator will check Red before implementation. '
+                  'The verification_only response is unavailable in this phase.\n' + prompt)
+    elif context.get('phase') == 'implementing' and context.get('tdd_mode') == 'red_green':
+        prompt = ('Make the sealed Red tests pass with application code edits only. '
+                  'The verification_only response is unavailable in this phase.\n' + prompt)
     if context.get('task') == 'answer_resolution':
         prompt = (
             'Assess each received free-text reply against its decision question and current canonical sources. '

@@ -14,6 +14,12 @@ Workers run read-only and propose complete replacements. Python validates the en
 
 Real failing checks can go to bounded repair when configured. A fresh review/check cycle follows repair. Unknown/stale evidence and failed process cleanup stop. New policy choices from planning, implementation or reviewer-driven repair return to the user. Required manual evidence uses existing `record-manual`. Completion requires current selected checks and a separate structured review; extra project confirmation is tied to the reviewed snapshot. Core completion receives the intended snapshot and approval binding and checks both before writing closure, then rechecks file versions immediately before the write. Interrupted core completion is reconciled against the exact intended current closure rather than replaying a terminal mutation.
 
+## Optional local verification
+
+For mixed plans in Red/Green mode, establishment leads to `test_authoring` with a test-only allowlist, then `verify_red`. At least one selected check must fail as Red. Broken checks block dispatch. Inspect the reason for failure. SHA-256 seals protect the authored tests through implementation and repair. Differential checks follow successful core verification for every configured structured adapter and repeat after repairs.
+
+Use `spec_tdd.py derive --env ui` for environment obligations. Run `spec_kdt.py validate` and `run` for stateful JSON scenarios. Register binary snapshots in `checks[].evidence_files` for A3 protection. Supply PNG replacement candidates as `data:image/png;base64,...` in `content`. Review and approve the exact change ID bound to decoded bytes. Review `spec_adapters.py` summaries before the unified diff, include non-IR `knowledge_file` inputs and inspect `impact --cross-doc`. In CI use `sdd_ci.py --root PROJECT check --base-ref REF --change ID` with an explicit trust mode and trusted records. See the [local CLI examples](../README.md#로컬-sdd-검증-설정).
+
 ## Project policy
 
 Add an optional `workflow` object to the existing `.sdd/config.json`. Explicit CLI start chooses this workflow even without `enabled`; automatic host intake requires `enabled:true`. For explicit start in an unregistered/empty project, the coordinator stages initial specifications and registration for exact approval; it initializes Git only when required and displayed in that approved package. On explicit start only, a missing freshness index is derived from registered canonical paths. Registration writes only the approved canonical/derived/control package. No watcher, package or global hook is installed.
@@ -24,6 +30,9 @@ Defaults live in `assets/workflow-defaults.json`. Missing fields use those defau
 |---|---|
 | `version` | Integer `1` |
 | `enabled` | Allow explicit `development-request` host intake; default false |
+| `tdd_mode` | `off` (default) or `red_green` for plans with both tests and non-test code |
+| `app_environments` | Unique entries from `http-api`, `sql-db`, `external-api`, `ui`. Default empty |
+| `diff_test` | Merge by field. Defaults are `enabled=false`, `count=100` random inputs, `seed=42`, `include_invalid=false` |
 | `baseline_checks` | Registered names required for every request; default all registered checks |
 | `rules` | Conditional additional checks and checkpoints |
 | `repair_on` | Subset of `check_failure`, `review_findings`; default both |
@@ -156,9 +165,11 @@ The planner first assesses received custom answers in a read-only call. Each ass
 
 Valid question rounds are independent of invalid-plan retries. Budget exhaustion preserves pending choices and stops implementation; inspect/re-scope or start a new request with an explicitly revised policy. Review/repair decision summaries return to the planner for valid options rather than making up user choices in Python. No process stays alive while awaiting the user.
 
-## Local LangGraph execution layer
+## Local execution layer
 
-Install `requirements-workflow.txt` into the Python environment that invokes `workflow.py`. The validated versions are LangGraph 1.2.21 and langgraph-checkpoint-sqlite 3.1.3. A dedicated venv avoids changing another project's dependencies. Core `sdd.py` checks still use the standard library; full orchestration requires the execution dependencies. Missing dependencies fail explicitly; there is no fallback to the old phase loop.
+The stdlib scheduler uses the guarded phase in `run.json` when the graph packages are unavailable. Run Python with `-S -B` for that mode. It uses the same phase handlers, transition budget and approval boundaries. Keep the runtime consistent across calls. Graph-specific checkpoints below apply only to installed LangGraph environments.
+
+For SQLite graph checkpoints install `requirements-workflow.txt` into the Python environment that invokes `workflow.py`. The validated versions are LangGraph 1.2.21 and langgraph-checkpoint-sqlite 3.1.3. A dedicated venv avoids changing another project's dependencies. Core `sdd.py` checks use the standard library.
 
 `workflow_graph.py` compiles separate planning, registering, establishing, implementing, verifying, reviewing and completing nodes. Allowlisted conditional routing selects the next node using the validated SDD phase. The planner/implementer cannot name arbitrary next nodes. Existing guarded APIs accept user answers, exact approvals, manual evidence and confirmations. Approval establishment also runs through graph nodes, stopping before the next planning/implementation/check boundary to preserve those APIs' synchronous establishment contract.
 

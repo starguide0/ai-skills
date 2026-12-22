@@ -200,7 +200,32 @@ def audit(spec, cases, obligations):
             'uncovered': len(missing), 'uncovered_ids': missing}
 
 
-def derive(spec, cases=None):
+ENVIRONMENTS = {
+    'http-api': [
+        'Reject invalid schemas with 400 and no writes.',
+        'Deny unauthenticated/unauthorized requests with 401/403.',
+        'Return 409 on duplicate or conflicting writes.',
+        'Replay an idempotent retry and assert a single side effect.'],
+    'sql-db': [
+        'Inject an error mid-transaction and verify atomic rollback.',
+        'Migrate persisted prior-schema rows and verify data preservation.',
+        'Race concurrent writes and verify locking or explicit conflict handling.'],
+    'external-api': [
+        'Force a timeout and verify bounded failure handling.',
+        'Simulate 5xx and verify retry limits and backoff.',
+        'Inject partial failure and verify compensation or rollback.'],
+    'ui': [
+        'Compare visual regression against an A3 Golden Snapshot registered in checks[].evidence_files (verification_protected).',
+        'Check keyboard navigation, focus restoration and accessible names (a11y).'],
+}
+
+
+def environment_obligations(envs):
+    require(all(name in ENVIRONMENTS for name in envs), 'Unknown app environment')
+    return [{'environment': name, 'checklist': ENVIRONMENTS[name]} for name in dict.fromkeys(envs)]
+
+
+def derive(spec, cases=None, envs=()):
     spec_ir.validate(spec)
     pool = domains(spec)
     base = {k: vs[0] for k, vs in pool.items()}
@@ -238,6 +263,8 @@ def derive(spec, cases=None):
                                           'external API retries and rollbacks, and concurrency.'], **independent})
     result = {'spec_sha256': spec_ir.spec_hash(spec), 'obligations': obligations,
               'integration_test_obligations': reviews}
+    if envs:
+        result['environment_test_obligations'] = environment_obligations(envs)
     if cases is not None:
         result['coverage_summary'] = audit(spec, cases, obligations)
     return result
@@ -321,10 +348,11 @@ def check_red(root, spec, cases, argv, timeout):
         broken = ('SyntaxError', 'IndentationError', 'ModuleNotFoundError', 'ImportError',
                   "can't open file", 'command not found', 'Cannot find module',
                   'ERR_INVALID_TYPESCRIPT_SYNTAX', 'ERR_MODULE_NOT_FOUND',
-                  '[build failed]', 'syntax error:', 'cannot find package', 'no Go files in',
+                  '[build failed]', 'syntax error', 'cannot find package', 'no Go files in',
                   'error: could not compile', 'No tests were found')
+        diagnostic = output.lower()
         red = 0 < proc.returncode < 2**31 and proc.returncode not in (126, 127, 9009)
-        return {'red_confirmed': red and not any(token in output for token in broken),
+        return {'red_confirmed': red and not any(token.lower() in diagnostic for token in broken),
                 'exit_code': proc.returncode, 'output': output[-2000:]}
     rows = spec_tool.run_cases(root, spec, cases, adapter_argv=argv, timeout=timeout)['cases']
     invalid = [r['case'] for r in rows if not r['reference_passed'] or 'error' in r['adapter']]
@@ -343,6 +371,7 @@ def main():
         if name == 'derive':
             p.add_argument('--cases')
             p.add_argument('--output')
+            p.add_argument('--env', choices=ENVIRONMENTS, action='append', default=[])
             continue
         p.add_argument('--timeout', type=int, default=30)
         group = p.add_mutually_exclusive_group(required=True)
@@ -368,7 +397,7 @@ def main():
             cases = spec_ir.read_data(path(args.cases))
             require(isinstance(cases, list), 'Cases must be an array')
         if args.command == 'derive':
-            result = derive(spec, cases)
+            result = derive(spec, cases, envs=args.env)
             if args.output is not None:
                 target = path(args.output)
                 require(target != path(args.spec) and (not args.cases or target != path(args.cases)),

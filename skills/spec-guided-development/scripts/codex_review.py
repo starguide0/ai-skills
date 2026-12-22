@@ -33,7 +33,14 @@ def source_inputs(root, request, limit=200_000):
             documents.append({'path': name, 'sha256': expected, 'same_content_as': previous[0]})
             continue
         bodies[expected] = (name, raw)
-        content = raw.decode('utf-8-sig')
+        try:
+            content = raw.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            content = None
+        if content is None or '\0' in content:
+            documents.append({'path': name, 'sha256': expected, 'content': None,
+                              'binary': True, 'encoding': 'non-UTF-8'})
+            continue
         total += len(content)
         if total > limit:
             raise ValueError('Review input exceeds inline source budget; split the review scope explicitly')

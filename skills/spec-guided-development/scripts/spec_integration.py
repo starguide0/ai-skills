@@ -1,4 +1,5 @@
 """Opt-in structured specifications in the existing SDD lifecycle."""
+import base64
 import fnmatch
 import hashlib
 import os
@@ -55,6 +56,25 @@ def verification_originals(root, cfg, extra=()):
         if path.is_file():
             result[name] = digest(path)
     return result
+
+
+PNG_URI = 'data:image/png;base64,'
+PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
+
+
+def verification_bytes(name, content):
+    if not name.lower().endswith('.png'):
+        return content.encode('utf-8')
+    require(content.startswith(PNG_URI), 'PNG candidates require a base64 PNG data URI')
+    raw = base64.b64decode(content[len(PNG_URI):], validate=True)
+    require(raw.startswith(PNG_SIGNATURE), 'Invalid PNG signature')
+    return raw
+
+
+def verification_text(path):
+    if path.suffix.lower() == '.png':
+        return PNG_URI + base64.b64encode(path.read_bytes()).decode('ascii')
+    return path.read_text(encoding='utf-8-sig')
 
 
 def verification_change_id(owner, path, before_sha, after_sha, spec_delta_digest):
@@ -191,6 +211,12 @@ def establish(root, package, originals):
             source.unlink(missing_ok=True)
 
 
+def check_generated(root, cfg):
+    return [path for doc in documents(cfg)
+            for path in artifacts.check(root, spec_ir.read_spec(artifacts.safe_output(root, doc['path'])),
+                                        doc['structured']['markdown'])]
+
+
 def problems(root, cfg, ids):
     result = []
     for doc in documents(cfg):
@@ -235,7 +261,7 @@ def establish_verification(root, items, originals, installed=None, save_progress
         target = artifacts.safe_output(resolved_root, name)
         require(target not in seen, 'Duplicate verification establishment path: ' + name)
         seen.add(target)
-        data = item['content'].encode('utf-8')
+        data = verification_bytes(name, item['content'])
         expected = hashlib.sha256(data).hexdigest()
         require(expected == item['after_sha256'], 'Verification candidate hash mismatch: ' + name)
         before = originals.get(name)

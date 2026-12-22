@@ -19,7 +19,7 @@ import spec_content
 CONFIG = '.sdd/config.json'
 RUNTIME = '.sdd/runtime/'
 CHANGE_INPUTS = '.sdd/changes/'
-DOCUMENT_SUFFIXES = {'.md', '.txt', '.json', '.yaml', '.yml'}
+DOCUMENT_SUFFIXES = {'.md', '.txt', '.json', '.yaml', '.yml', '.sql', '.proto'}
 
 
 def mapped_implementation(cfg, name):
@@ -79,6 +79,33 @@ def check_output(value, limit=16384):
             'decode_replacements': decode_replacements}
 
 
+def knowledge_paths(cfg):
+    return {d['knowledge_file'] for d in cfg['documents'] if 'knowledge_file' in d}
+
+
+def validate_sidecars(root, cfg):
+    if not any('knowledge_file' in d for d in cfg['documents']):
+        return
+    reserved = {safe(root, n) for n in spec_integration.protected_paths(cfg) | {CONFIG}}
+    reserved.update(safe(root, d['path']) for d in cfg['documents'])
+    for doc in cfg['documents']:
+        if 'knowledge_file' not in doc:
+            continue
+        name = relative(doc['knowledge_file'])
+        path = safe(root, name)
+        require('structured' not in doc and path.suffix.lower() == '.json'
+                and not name.startswith((RUNTIME, CHANGE_INPUTS)) and path not in reserved
+                and path.is_file() and not (root / name).is_symlink(), 'Invalid knowledge_file: ' + name)
+        reserved.add(path)
+        data = spec_integration.spec_ir.read_data(path)
+        fields = {'sources', 'decisions', 'open_questions'}
+        spec_integration.spec_ir.strict_object(data, fields, label='knowledge_file')
+        for key in fields:
+            require(isinstance(data[key], list) and all(
+                (isinstance(v, dict) and v) or (isinstance(v, str) and v.strip()) for v in data[key]),
+                'Invalid knowledge_file entries: ' + key)
+
+
 def config(root):
     cfg = read_json(safe(root, CONFIG))
     require(isinstance(cfg, dict) and cfg.get('version') == 1, 'Unsupported config version')
@@ -133,12 +160,13 @@ def config(root):
         require(type(timeout) in (int, float) and 0 < timeout <= 86400, 'Invalid timeout')
     require(not names.intersection({'sdd-ir:'+d['id'] for d in spec_integration.documents(cfg)}), 'Check name reserved for structured specifications')
     spec_integration.validate_configuration(root, cfg)
+    validate_sidecars(root, cfg)
     shared = cfg.get('shared_dependencies', [])
     require(isinstance(shared, list), 'shared_dependencies must be an array')
     all_checks = names | spec_integration.check_names(cfg)
     reserved_shared = (
         {CONFIG, '.codex/hooks.json', '.sdd/freshness.json'}
-        | {d['path'] for d in docs}
+        | knowledge_paths(cfg) | {d['path'] for d in docs}
         | spec_integration.protected_paths(cfg)
     )
     norm = (lambda p: p.casefold()) if os.name == 'nt' else (lambda p: p)
@@ -193,6 +221,7 @@ def inventory(root, excluded=()):
     names = set(split_paths(git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard')))
     cfg = config(root)
     names.update(d['path'] for d in cfg['documents'])
+    names.update(knowledge_paths(cfg))
     names.update(entry['path'] for entry in shared_dependencies(cfg))
     result = {}
     for name in sorted(names):
@@ -222,6 +251,15 @@ def object_hash(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def binary_file(path):
+    try:
+        data = path.read_bytes()
+        data.decode('utf-8')
+        return b'\x00' in data
+    except UnicodeDecodeError:
+        return True
+
+
 def capture_test_baseline(root, cfg, before):
     """Retain actual pre-change tests; hashes alone cannot show lost assertions."""
     patterns = [pattern for doc in cfg['documents'] for pattern in doc['tests']]
@@ -237,6 +275,9 @@ def capture_source_baseline(root, patterns, before):
             continue
         data = safe(root, name).read_bytes()
         require(hashlib.sha256(data).hexdigest() == item['content'], 'Test changed during baseline capture: ' + name)
+        if data.startswith(spec_integration.PNG_SIGNATURE) or b'\x00' in data:
+            result[name] = {'sha256': item['content'], 'content': None, 'reason': 'non-UTF-8 test', 'binary': True}
+            continue
         size += len(data)
         if len(data) > 200_000 or size > 2_000_000:
             result[name] = {'sha256': item['content'], 'content': None, 'reason': 'baseline size limit'}
@@ -275,7 +316,7 @@ def impact(root, cfg, paths):
     shared_entries = shared_dependencies(cfg)
     matched_shared = [entry for entry in shared_entries if norm(entry['path']) in norm_paths]
     affected = {d['id'] for d in cfg['documents'] if any(
-        p == d['path'] or any(fnmatch.fnmatchcase(p, g) for g in d['code'] + d['tests']) for p in paths)}
+        p in (d['path'], d.get('knowledge_file')) or any(fnmatch.fnmatchcase(p, g) for g in d['code'] + d['tests']) for p in paths)}
     for entry in matched_shared:
         affected.update(entry['consumers'])
     while True:
@@ -296,7 +337,7 @@ def impact(root, cfg, paths):
                         tests.add(name)
     shared_norm = {norm(entry['path']) for entry in shared_entries}
     unmatched = [p for p in paths if norm(p) not in shared_norm and not any(
-        p == d['path'] or any(fnmatch.fnmatchcase(p, g) for g in d['code'] + d['tests']) for d in cfg['documents'])]
+        p in (d['path'], d.get('knowledge_file')) or any(fnmatch.fnmatchcase(p, g) for g in d['code'] + d['tests']) for d in cfg['documents'])]
     return {'changed_paths': paths, 'affected_documents': sorted(affected), 'test_candidates': sorted(tests),
             'shared_dependencies': sorted(entry['path'] for entry in matched_shared),
             'required_checks': sorted(required_checks),
@@ -404,7 +445,7 @@ def plan_data(root, cfg, state):
             vname = relative(item['path'])
             require(not (root / vname).is_symlink(), 'Verification candidate path cannot be a symlink: ' + vname)
             resolved_key = norm(str(safe(root, vname)))
-            require(vname in allowed_protected and resolved_key in allowed_resolved and allowed_resolved[resolved_key] == vname,
+            require(vname not in knowledge_paths(cfg) and vname in allowed_protected and resolved_key in allowed_resolved and allowed_resolved[resolved_key] == vname,
                     'Verification candidate path is not a registered protected verification input: ' + vname)
             require(resolved_key not in seen_vpaths, 'Duplicate or aliased verification candidate path: ' + vname)
             seen_vpaths.add(resolved_key)
@@ -415,7 +456,7 @@ def plan_data(root, cfg, state):
             before_sha = v_originals.get(vname)
             require(before_sha is not None and item['before_sha256'] == before_sha,
                     'Verification candidate before_sha256 does not match baseline: ' + vname)
-            raw_bytes = item['content'].encode('utf-8')
+            raw_bytes = spec_integration.verification_bytes(vname, item['content'])
             after_sha = hashlib.sha256(raw_bytes).hexdigest()
             require(after_sha == item['after_sha256'] and after_sha != before_sha,
                     'Verification candidate after_sha256 mismatch or no-op: ' + vname)
@@ -460,9 +501,10 @@ def plan_data(root, cfg, state):
         require(name != CONFIG and not name.startswith(RUNTIME) and name not in {d['path'] for d in docs.values()}, 'Change input overlaps canonical data')
         require(Path(name).suffix.lower() in DOCUMENT_SUFFIXES and not mapped_implementation(cfg, name), 'Change input must be documentation, not source/test material')
         require(safe(root, name).is_file(), 'Missing change input')
-        require(safe(root, name) not in {safe(root, d['path']) for d in docs.values()}, 'Change input aliases a canonical document')
+        require(safe(root, name) not in {safe(root, n) for n in knowledge_paths(cfg) | {d['path'] for d in docs.values()}}, 'Change input aliases a canonical document')
     # Bind unchanged context too: a new policy elsewhere requires an explicit reapproval.
     context = {d['path']: digest(safe(root, d['path'])) for d in docs.values() if d['id'] not in ids or next(x for x in plan['documents'] if x['id'] == d['id']).get('unchanged')}
+    context.update({n: digest(safe(root, n)) for n in knowledge_paths(cfg)})
     candidate_paths = {docs[e['id']]['path']: e['draft'] for e in plan['documents']
                        if not e.get('unchanged') and Path(docs[e['id']]['path']).suffix == '.json'}
     content_audit = spec_content.audit(root, cfg, candidate_paths)
@@ -536,6 +578,9 @@ def assess(root, cfg, state):
     before = state['baseline']
     paths = sorted(p for p in set(now) | set(before) if now.get(p) != before.get(p) and p != CONFIG and p not in package['artifacts'])
     problems = []
+    for name, expected in state.get('red_tests', {}).items():
+        if not safe(root, name).is_file() or digest(safe(root, name)) != expected:
+            problems.append('Sealed Red test changed: ' + name)
     for path, expected in package['expected'].items():
         if not safe(root, path).is_file() or digest(safe(root, path)) != expected:
             problems.append('Canonical document differs from approved draft: ' + path)
@@ -571,6 +616,15 @@ def assess(root, cfg, state):
             'criteria_results': criteria_results, 'manual_complete': manual_complete}
 
 
+def approved_png_baseline(state, name, entry):
+    if not (name.lower().endswith('.png') and entry and entry.get('binary')):
+        return False
+    package = state['approval']['package']
+    return any(item['path'] == name and item['before_sha256'] == entry['sha256']
+               and item['after_sha256'] == package['verification_targets'][name]
+               for item in package.get('verification_changes', []))
+
+
 def require_changed_test_baselines(cfg, state, assessment):
     require(assessment.get('approval_current'), 'Approval is stale; refresh approval before review')
     affected = set(assessment['impact']['affected_documents'])
@@ -580,6 +634,8 @@ def require_changed_test_baselines(cfg, state, assessment):
         if not isinstance(original, dict) or not any(fnmatch.fnmatchcase(name, p) for p in patterns):
             continue
         entry = state.get('baseline_tests', {}).get(name)
+        if approved_png_baseline(state, name, entry) and entry['sha256'] == original['content']:
+            continue
         content = entry.get('content') if isinstance(entry, dict) else None
         require(isinstance(content, str) and entry.get('sha256') == original['content']
                 and hashlib.sha256(content.encode('utf-8')).hexdigest() == original['content'],
@@ -632,10 +688,11 @@ def review_request(root, cfg, state, assessment):
     require(not unreadable_shared,
             'Shared dependency lacks a readable pre-change baseline; cannot pass with incomplete evidence: ' + ', '.join(unreadable_shared))
     unavailable = [name for name, item in prior_tests.items()
-                   if name in assessment['changed_paths'] and (not item or item.get('content') is None)]
+                   if name in assessment['changed_paths'] and (not item or item.get('content') is None)
+                   and not approved_png_baseline(state, name, item)]
     require(not unavailable, 'Changed tests lack a readable pre-change baseline; recover baseline evidence before review: ' + ', '.join(unavailable))
     paths = sorted(set(assessment['changed_paths']) | {d['path'] for d in cfg['documents']}
-                   | mapped_paths | set(shared_paths) | set(assessment['impact']['test_candidates'])
+                   | knowledge_paths(cfg) | mapped_paths | set(shared_paths) | set(assessment['impact']['test_candidates'])
                    | set(package['artifacts']) | {CONFIG}
                    | {item['file'] for item in state.get('manual', {}).values()} | check_evidence)
     human_only = spec_integration.human_paths(cfg) | {item['preview'] for item in package.get('structured', [])}
@@ -690,6 +747,8 @@ def review_request(root, cfg, state, assessment):
                'specifications': cfg['documents'], 'criteria': package['criteria'],
                'criteria_results': assessment['criteria_results'],
                'manual_complete': assessment['manual_complete'],
+               'binary_evidence': {n: {'sha256': inputs[n], 'binary': True, 'encoding': 'non-UTF-8'}
+                                   for n in sorted(check_evidence) if binary_file(safe(root, n))},
                'inputs': inputs, 'evidence_files': evidence_files, 'prior_tests': prior_tests,
                'prior_implementation':prior_implementation,
                'checks': [check for check in cfg['checks'] if check['name'] in package['checks']],

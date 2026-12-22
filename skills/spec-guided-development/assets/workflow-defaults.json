@@ -1,6 +1,9 @@
 {
   "version": 1,
   "enabled": false,
+  "tdd_mode": "off",
+  "app_environments": [],
+  "diff_test": {"enabled": false, "count": 100, "seed": 42, "include_invalid": false},
   "baseline_checks": null,
   "repair_on": [
     "check_failure",

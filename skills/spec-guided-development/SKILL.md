@@ -9,6 +9,10 @@ Use the project's structured specifications as the authority for service meaning
 
 For C, C++, Rust, Go, TypeScript, JavaScript and Python use the [same TDD sequence](references/executable-specifications.md#language-independent-tdd) after approval. Run `spec_tdd.py derive`, review coverage gaps and establish independent expected values. Run `spec_tdd.py check-red` before implementation and confirm the failure concerns the intended behavior. After implementation run the fixed cases, `spec_tdd.py diff-test` and native checks. Pin adapter source with `adapter` and supply `adapter_argv` for custom execution. Cover review rules through native integration tests and independent review.
 
+Use [workflow settings](references/workflow.md) for optional B-Lite `red_green`, `app_environments` and `diff_test`. Author only planned tests during `test_authoring`. Require `verify_red` before changing code and preserve sealed tests during repair. Use `spec_kdt.py` for stateful scenarios and register binary Golden Snapshots in check `evidence_files` under A3.
+
+Inspect OpenAPI JSON, SQL and Protobuf summaries alongside raw diffs and any canonical `knowledge_file`. Use `spec_tool.py impact --cross-doc` to trace downstream consumers. Run `sdd_ci.py check` with the team's trust settings, base ref and completed change for managed diffs.
+
 Keep implementation observations distinct from approved intent, and keep unknown reasons unknown.
 
 ## Operating inputs
@@ -19,7 +23,7 @@ Locate the project's registered canonical specifications and actual working copy
 
 ## Whole-request entry
 
-For managed development requests, use the [Python workflow entry](references/workflow.md) before any application edit. The host passes the actual request and caller evidence. The local LangGraph scheduler dispatches mandatory specification assessment, questions, applicable consent/establishment, implementation, checks, separate review and completion through fixed nodes and conditional routes. Existing Python functions enforce the gates. Workers return schema-bound results; they do not select the next phase or write project files.
+For managed development requests, use the [Python workflow entry](references/workflow.md) before any application edit. The host passes the actual request and caller evidence. The local scheduler (stdlib or installed LangGraph) dispatches mandatory specification assessment, questions, applicable consent/establishment, implementation, checks, separate review and completion through fixed nodes and conditional routes. Existing Python functions enforce the gates. Workers return schema-bound results; they do not select the next phase or write project files.
 
 When the workflow returns `awaiting_agent`, open its prompt, context and response schema. The current chat handles `agent=main` tasks and returns the requested JSON. For `agent=subagent`, delegate only the supplied task and evidence to a separate reviewer. Use the host's native subagent facility when available and submit the reviewer's own result with its actual agent reference. If a host cannot provide an independent reviewer, keep the review pending until one can return a result. Submit with `agent-result` and follow the next status. Neither the main agent nor the reviewer grants human consent or edits project files directly. The same handoff is used from tool-capable Codex, Claude and Gemini hosts.
 

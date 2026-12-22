@@ -44,6 +44,8 @@ def load_context(root, change):
     allowed = {}
     guard_index = write_guard.build_index(root, cfg, state=state, extra_artifacts=package['artifacts'])
     for name in inventory:
+        if name in state.get('red_tests', {}):
+            continue
         try:
             category, _ = write_guard.classify(root, cfg, name, state=state,
                                                extra_artifacts=package['artifacts'], precomputed=guard_index)

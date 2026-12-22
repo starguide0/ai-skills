@@ -3,6 +3,9 @@ import argparse
 from contextlib import contextmanager
 import copy
 import difflib
+import fnmatch
+import spec_tdd
+import spec_adapters
 import hashlib
 import json
 import os
@@ -188,6 +191,7 @@ def _render_approval_summary(view, view_rel_path):
                 '- Before SHA-256: `' + str(info.get('before_sha256', '')) + '`',
                 '- After SHA-256: `' + str(info.get('after_sha256', '')) + '`',
                 '',
+                _fenced_block(json.dumps(info.get('summary', {}), indent=2, ensure_ascii=False), 'json'),
                 _fenced_block(str(info.get('diff', '')), 'diff'),
                 '',
             ])
@@ -339,7 +343,8 @@ class Workflow:
 
     def save(self, job):
         pending=job.get('pending_worker')
-        if pending and job['phase']!={'plan':'planning','implement':'implementing'}.get(pending['role']):
+        phases = {'plan': ('planning',), 'implement': ('test_authoring', 'implementing')}
+        if pending and job['phase'] not in phases.get(pending['role'], ()):
             job.pop('pending_worker',None)
         sdd.write_json(self.directory(job['id']) / 'run.json', job)
 
@@ -489,6 +494,7 @@ class Workflow:
         cfg = sdd.config(self.root)
         inventory = sdd.inventory(self.root)
         names = {d['path'] for d in cfg['documents']}
+        names.update(sdd.knowledge_paths(cfg))
         names.update(n for n in inventory if n != sdd.CONFIG and sdd.mapped_implementation(cfg, n))
         names.update(entry['path'] for entry in sdd.shared_dependencies(cfg))
         for doc in sdd.spec_integration.documents(cfg):
@@ -502,6 +508,18 @@ class Workflow:
                 'registered_checks': [{'name': n} for n in sorted({c['name'] for c in cfg['checks']} | sdd.spec_integration.check_names(cfg))],
                 'source_inputs': codex_review.source_inputs(self.root, {'inputs': inputs}, job['policy']['limits']['source_chars']),
                 'source_input_contract': codex_review.SOURCE_INPUT_INSTRUCTIONS}
+        policy = job['policy']
+        envs = policy['app_environments']
+        if envs or policy['tdd_mode'] == 'red_green':
+            value.update(app_environments=envs, tdd_mode=policy['tdd_mode'],
+                         environment_test_obligations=spec_tdd.environment_obligations(envs),
+                         test_obligations={})
+            for doc in sdd.spec_integration.documents(cfg):
+                spec = spec_tdd.spec_ir.read_spec(sdd.safe(self.root, doc['path']))
+                derived = spec_tdd.derive(spec, envs=envs)
+                value['test_obligations'][doc['id']] = {
+                    'obligations': [o['id'] for o in derived['obligations']],
+                    'integration_test_obligations': derived['integration_test_obligations']}
         sdd.require(self.snapshot() == before, 'Project changed while preparing worker inputs')
         return value
 
@@ -897,7 +915,7 @@ class Workflow:
                         'Verification candidate spec_refs must be nonempty strings')
             before_sha = v_originals_map.get(vname)
             sdd.require(before_sha is not None, 'Missing baseline for protected verification input: ' + vname)
-            raw_bytes = entry['content'].encode('utf-8')
+            raw_bytes = sdd.spec_integration.verification_bytes(vname, entry['content'])
             after_sha = hashlib.sha256(raw_bytes).hexdigest()
             sdd.require(after_sha != before_sha, 'Verification candidate is a no-op: ' + vname)
             if vname.endswith('.py'):
@@ -913,7 +931,7 @@ class Workflow:
                         sdd.require(isinstance(case, dict) and set(case) == {'inputs', 'expected'}, 'Invalid structured case entry')
             owner = sdd.spec_integration.verification_owner(cfg, vname)
             cid = sdd.spec_integration.verification_change_id(owner, vname, before_sha, after_sha, spec_delta_digest)
-            v_originals_text[vname] = sdd.safe(self.root, vname).read_text(encoding='utf-8-sig')
+            v_originals_text[vname] = sdd.spec_integration.verification_text(sdd.safe(self.root, vname))
             v_items.append({
                 'owner': owner, 'path': vname, 'content': entry['content'], 'reason': entry['reason'],
                 'spec_refs': entry['spec_refs'], 'before_sha256': before_sha, 'after_sha256': after_sha,
@@ -1004,7 +1022,7 @@ class Workflow:
             'change_id': item['change_id'], 'owner': item['owner'], 'path': item['path'],
             'reason': item['reason'], 'spec_refs': item['spec_refs'],
             'before_sha256': item['before_sha256'], 'after_sha256': item['after_sha256'],
-            'diff': '\n'.join(difflib.unified_diff(
+            'diff': 'Binary PNG replacement (see SHA-256 above)' if item['path'].lower().endswith('.png') else '\n'.join(difflib.unified_diff(
                 v_originals_text[item['path']].splitlines(), item['content'].splitlines(),
                 fromfile='before/' + item['path'], tofile='after/' + item['path'], lineterm='')),
         } for item in v_items]
@@ -1029,6 +1047,7 @@ class Workflow:
             if 'structured' in doc:
                 candidate_byte_changes[doc['id']] = diff_entry
             else:
+                diff_entry['summary'] = spec_adapters.summarize_diff(doc['path'], before_text, after_text)
                 generic_diffs[doc['path']] = diff_entry
         view = {'request': job['request'], 'summary': value['summary'], 'spec_check': value['spec_check'],
                 'candidate_content_review':job.get('candidate_content_review') if changed else None,
@@ -1210,6 +1229,14 @@ class Workflow:
         core['installation_receipt'] = receipt
         sdd.write_json(sdd.state_path(self.root, job['id']), core)
         job.update(phase='implementing' if job['paths'] else 'verifying', interaction=None)
+        job.pop('tdd', None)
+        if job['policy']['tdd_mode'] == 'red_green':
+            def matches(path, field):
+                return any(fnmatch.fnmatchcase(path, p) for d in cfg['documents'] for p in d[field])
+            tests = [p for p in job['paths'] if matches(p, 'tests')]
+            code = [p for p in job['paths'] if p not in tests and matches(p, 'code')]
+            if tests and code:
+                job.update(phase='test_authoring', tdd={'tests': tests, 'code': code})
         self.save(job)
 
     def receipt(self, job):
@@ -1217,14 +1244,59 @@ class Workflow:
         sdd.require(published['published'] and not published['missing_roots'], 'Specification publication is not current')
         freshness.run(argparse.Namespace(root=self.root, session=job['id'], command='ack', hash=published['hash']))
 
+    def verify_red(self, job):
+        cfg = sdd.config(self.root)
+        state = sdd.read_json(sdd.state_path(self.root, job['id']))
+        selected = state['approval']['package']['checks']
+        sdd.require(self.snapshot() == job['tdd']['authored_snapshot'], 'Files changed before Red')
+        reports = {}
+        for check in cfg['checks']:
+            if check['name'] in selected:
+                reports[check['name']] = spec_tdd.check_red(
+                    self.root, None, None, check['argv'], check.get('timeout', 300))
+        for doc in sdd.spec_integration.documents(cfg):
+            settings = doc['structured']
+            name = 'sdd-ir:' + doc['id']
+            if name in selected and ('adapter' in settings or 'adapter_argv' in settings):
+                spec, argv = self.adapter(doc)
+                cases = spec_tdd.spec_ir.read_data(sdd.safe(self.root, settings['cases']))
+                reports[name] = spec_tdd.check_red(self.root, spec, cases, argv, settings.get('timeout', 30))
+        job['tdd']['reports'] = reports
+        sdd.require(any(r['red_confirmed'] for r in reports.values()) and
+                    all(r['red_confirmed'] or r.get('exit_code') == 0 or
+                        (r.get('passing_cases') and not r.get('invalid_cases')) for r in reports.values()),
+                    'Red not confirmed: checks already green, missing or broken')
+        seals = {p: sdd.digest(sdd.safe(self.root, p)) for p in job['tdd']['tests']}
+        sdd.require(self.snapshot() == job['tdd']['authored_snapshot'], 'Files changed during Red')
+        state['red_tests'] = seals
+        sdd.write_json(sdd.state_path(self.root, job['id']), state)
+        job['tdd']['seals'] = seals
+        job['phase'] = 'implementing'
+        self.save(job)
+
+    def adapter(self, doc):
+        settings = doc['structured']
+        adapter = sdd.safe(self.root, settings['adapter']) if 'adapter' in settings else None
+        return (spec_tdd.spec_ir.read_spec(sdd.safe(self.root, doc['path'])),
+                spec_tdd.spec_tool.adapter_command(adapter, settings.get('adapter_argv')))
+
     def implement(self, job):
         sdd.require(not job.get('required_decision'), 'Required policy decision prohibits implementation')
         sdd.require(not questions.pending(job),'Pending decisions prohibit implementation')
-        state, assessment, allowed = pipeline.implementation_context(self.root, job['id'], job['paths'])
+        authoring = job['phase'] == 'test_authoring'
+        planned = job['paths']
+        if job.get('tdd'):
+            planned = job['tdd']['tests' if authoring else 'code']
+            if not authoring:
+                sdd.require(job['tdd'].get('seals') and self.snapshot() == job['tdd']['authored_snapshot'],
+                            'Red tests or implementation inputs changed')
+        state, assessment, allowed = pipeline.implementation_context(self.root, job['id'], planned)
         context = {**self.packet(job), 'allowed_files': allowed, 'approved_binding': state['approval']['binding'],
                    'criteria': state['approval']['package']['criteria']}
         sdd.require(context['input_snapshot'] == assessment['snapshot'], 'Approved implementation inputs changed before dispatch')
         paths = [d['path'] for d in sdd.config(self.root)['documents']]
+        if job.get('tdd'):
+            context['phase'] = job['phase']
         value = self.invoke(job, 'implement', context, workers.implementation_schema(allowed, paths))
         sdd.require(isinstance(value.get('inspected_paths'), list) and set(value['inspected_paths']) == set(paths),
                     'Implementation must acknowledge inspected approved sources')
@@ -1234,17 +1306,26 @@ class Workflow:
             self.ask(job, value['questions'])
             return
         if value.get('status') == 'verification_only':
+            sdd.require(not job.get('tdd'), 'Red/Green requires edits')
             sdd.require(set(value)=={'status','summary','inspected_paths','edits'} and value['edits']==[],
                         'Verification-only response cannot contain edits')
             sdd.require(allowed and all(digest is not None for digest in allowed.values()),
                         'Verification-only requires existing implementation files')
-            _,current,current_allowed=pipeline.implementation_context(self.root,job['id'],job['paths'])
+            _,current,current_allowed=pipeline.implementation_context(self.root,job['id'],planned)
             sdd.require(current['snapshot']==assessment['snapshot'] and current_allowed==allowed,
                         'Implementation inputs changed before verification-only transition')
             self.receipt(job);job['phase']='verifying';self.save(job);return
         sdd.require(set(value) == {'status', 'summary', 'inspected_paths', 'edits'}, 'Invalid implementation result fields')
+        if authoring:
+            sdd.require({e['path'] for e in value['edits']} == set(planned),
+                        'Author all and only planned tests before Red')
         pipeline.apply_implementation(self.root, job['id'],
-            {'snapshot': assessment['snapshot'], 'binding': state['approval']['binding']}, job['paths'], value)
+            {'snapshot': assessment['snapshot'], 'binding': state['approval']['binding']}, planned, value)
+        if authoring:
+            job['tdd']['authored_snapshot'] = self.snapshot()
+            job['phase'] = 'verify_red'
+            self.save(job)
+            return
         self.receipt(job)
         job['phase'] = 'verifying'
         self.save(job)
@@ -1270,6 +1351,31 @@ class Workflow:
 
     def verify(self, job):
         result, code = self.command(job, 'verify', '--change', job['id'], '--run', allow_failure=True)
+        options = job['policy']['diff_test']
+        if not code and options['enabled']:
+            state_path = sdd.state_path(self.root, job['id'])
+            state = sdd.read_json(state_path)
+            artifacts = state['approval']['package']['artifacts']
+            before = sdd.snapshot(self.root, artifacts)
+            sdd.require(result['snapshot'] == before, 'Files changed before differential checks')
+            for doc in sdd.spec_integration.documents(sdd.config(self.root)):
+                settings = doc['structured']
+                if 'adapter' not in settings and 'adapter_argv' not in settings:
+                    continue
+                spec, argv = self.adapter(doc)
+                report = spec_tdd.diff_test(self.root, spec, argv, options['count'], options['seed'],
+                                            settings.get('timeout', 30), options['include_invalid'])
+                job.setdefault('diff_results', {})[doc['id']] = report
+                if not report['passed']:
+                    code = 1
+                    result['results'].append({'name': 'diff:' + doc['id'], 'exit_code': 1, 'report': report})
+            sdd.require(sdd.snapshot(self.root, artifacts) == before, 'Files changed during differential checks')
+            if code:
+                result['passed'] = False
+                state['verification'] = result
+                sdd.write_json(state_path, state)
+            else:
+                job['diff_snapshot'] = result['snapshot']
         if code:
             state, assessment, allowed = pipeline.load_context(self.root, job['id'])
             eligible = (not assessment['problems'] and result.get('files_unchanged_during_checks') is True
@@ -1448,6 +1554,10 @@ class Workflow:
             return
         assessment = sdd.assess(self.root, sdd.config(self.root), state)
         sdd.require(assessment['review_current'], 'Current approved checks and structured review required')
+        if job['policy']['diff_test']['enabled'] and job.get('diff_snapshot') != assessment['snapshot']:
+            job['phase'] = 'verifying'
+            self.save(job)
+            return
         if job['obligations']['completion_confirmation'] and (
                 not job.get('completion_evidence') or job.get('completion_snapshot') != assessment['snapshot']):
             job.pop('completion_evidence', None)
@@ -1568,6 +1678,8 @@ class Workflow:
                 'planning': lambda: self.plan(job, policy),
                 'registering': lambda: self.establish_registration(job),
                 'establishing': lambda: self.establish(job),
+                'test_authoring': lambda: self.implement(job),
+                'verify_red': lambda: self.verify_red(job),
                 'implementing': lambda: self.implement(job),
                 'verifying': lambda: self.verify(job),
                 'reviewing': lambda: self.review_batch(job),

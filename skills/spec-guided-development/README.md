@@ -73,15 +73,17 @@ flowchart TD
 
 위 원칙은 AI의 판단 기준입니다. Python은 고정된 상태 전이와 질문·승인·파일 버전 조건을 실행합니다. 질문의 충분성, 업무 의미와 영향 범위의 정확성은 AI 판단으로 남습니다.
 
-## 로컬 LangGraph 실행기와 프로젝트 설정
+## 로컬 실행기와 프로젝트 설정
 
-`workflow.py`는 요청과 사용자 결정을 받는 진입점입니다. `workflow_graph.py`의 로컬 LangGraph가 사전 명세 검토부터 승인·구현·검사·리뷰·완료까지 등록된 노드와 조건부 연결로 진행합니다. 구현 AI는 파일을 직접 쓰지 않고 수정안을 제출하며, Python이 허용된 경로와 원본 버전을 검사해 반영합니다. 필요한 사전 검토나 명세 승인이 없으면 구현 AI를 호출하지 않습니다.
+`workflow.py`는 요청과 사용자 결정을 받는 진입점입니다. `workflow_graph.py`의 로컬 실행기가 사전 명세 검토부터 승인·구현·검사·리뷰·완료까지 등록된 노드와 조건부 연결로 진행합니다. 구현 AI는 파일을 직접 쓰지 않고 수정안을 제출하며, Python이 허용된 경로와 원본 버전을 검사해 반영합니다. 필요한 사전 검토나 명세 승인이 없으면 구현 AI를 호출하지 않습니다.
 
-실행 위치와 사용자 입력 대기는 요청별 `.sdd/runtime/workflows/<id>/graph.sqlite3`에 저장합니다. 승인·검사·완료 근거는 기존 SDD 실행 기록을 그대로 사용합니다. LangGraph의 재개 신호만으로 사용자가 승인했다고 처리하지 않습니다. 검증된 사용자 답변·승인이 기존 API에 반영된 뒤 그래프가 진행합니다.
+표준 라이브러리만 있는 환경에서는 같은 단계와 승인 검사를 `run.json`에 기록하며 진행합니다. 패키지 없이 실행하려면 모든 워크플로 호출에 `python -S -B`를 사용합니다. 한 요청 동안 실행 환경을 유지하세요. 설치된 실행기 버전과 정책이 달라지면 기존 요청 재개가 차단됩니다.
+
+LangGraph를 사용하면 실행 위치와 사용자 입력 대기는 요청별 `.sdd/runtime/workflows/<id>/graph.sqlite3`에 저장합니다. 승인·검사·완료 근거는 기존 SDD 실행 기록을 그대로 사용합니다. LangGraph의 재개 신호만으로 사용자가 승인했다고 처리하지 않습니다. 검증된 사용자 답변·승인이 기존 API에 반영된 뒤 그래프가 진행합니다.
 
 대기 시 프로세스는 종료할 수 있으며, 다음 호출에서 SQLite 체크포인트로 재개합니다. 이미 저장된 AI 응답은 같은 입력·스키마·원본 버전에서만 재사용하고, 호출 도중 중단되어 완료 여부를 모르면 자동 재호출하지 않습니다. 로컬 서버·상주 감시기 없이 동작하며 LangSmith 추적은 실행 중 비활성화합니다.
 
-전체 실행기를 사용하는 Python에는 [고정된 실행 의존성](requirements-workflow.txt)이 필요합니다. 전용 가상환경에서 다음과 같이 설치합니다. 추가 설치가 필요하면 대상 환경과 패키지를 제시하고 사용자 확인을 받습니다. 이미 승인된 설치는 재확인하지 않습니다. 설치와 앱별 훅 연결은 서로 다른 작업입니다.
+LangGraph 체크포인트를 사용하려면 [고정된 실행 의존성](requirements-workflow.txt)이 필요합니다. 전용 가상환경에서 다음과 같이 설치합니다. 추가 설치가 필요하면 대상 환경과 패키지를 제시하고 사용자 확인을 받습니다. 이미 승인된 설치는 재확인하지 않습니다. 설치와 앱별 훅 연결은 서로 다른 작업입니다.
 
 ```powershell
 python -m venv .venv
@@ -386,6 +388,85 @@ SDD는 정본 JSON에서 사람이 읽는 Markdown만 생성합니다. 애플리
 1. `spec_tdd.py derive --cases ...`로 누락된 경계·분기·전이를 찾습니다. 업무 기대값은 승인된 요구에서 독립적으로 확정하고, 미리보기는 참고만 합니다.
 2. 구현 전에 `spec_tdd.py check-red`로 새 테스트가 의도한 이유로 실패하는지 확인합니다. 이미 정상인 예제에서는 Red 확인이 실패하는 것이 정상입니다.
 3. 구현 후 고정 사례와 `spec_tdd.py diff-test`로 결과를 대조합니다. 동시성·재시도·롤백 등은 각 언어의 통합 테스트로 검증합니다. [CLI 사용법](references/executable-specifications.md#language-independent-tdd)을 참고하세요.
+
+### 로컬 SDD 검증 설정 (전부 선택적 opt-in)
+
+Phase 1의 데이터 주도 테스트(DDT)는 `sdd-ir/1` 정본에서 경계·분기·전이와 잘못된 입력을 도출합니다. 파생 파일은 사람이 읽는 Markdown입니다. 서비스 코드와 테스트 코드는 각 앱에서 작성합니다. Phase 2의 모든 검증·보호 기능은 **기본 비활성(opt-in)**이며, 프로젝트 `.sdd/config.json`에 등록하지 않으면 실행되지 않습니다.
+
+| 기능 | `.sdd/config.json` 활성화 위치 | 기본값 (미설정 시) |
+|---|---|---|
+| B-Lite Red → Green 게이트 | `workflow.tdd_mode: "red_green"` | `"off"` |
+| 앱 환경 체크리스트 | `workflow.app_environments: [...]` | `[]` |
+| 자동 차동 검증 | `workflow.diff_test.enabled: true` | `false` |
+| 다단계 시나리오 (KDT) | `checks[]` 명령에 `spec_kdt.py run` 연결 | 미실행 |
+| 화면 회귀 보호 (Visual Regression) | `checks[].evidence_files`에 `.png` 등록 | 미보호 |
+| 비구조화 문서 지식 연결 | `documents[].knowledge_file` 지정 | 미사용 |
+| 문서 간 역방향 영향 추적 | `documents[].depends_on` / `shared_dependencies` 선언 | 단일 문서만 조회 |
+
+필요한 항목만 골라 `.sdd/config.json`에 추가합니다.
+
+```json
+{
+  "workflow": {
+    "tdd_mode": "red_green",
+    "app_environments": ["http-api", "sql-db", "external-api", "ui"],
+    "diff_test": {"enabled": true, "count": 100, "seed": 42, "include_invalid": false}
+  },
+  "documents": [
+    {
+      "id": "api-contract",
+      "path": "specs/openapi.json",
+      "knowledge_file": "specs/api.notes.json",
+      "depends_on": ["specs/booking.json"]
+    }
+  ],
+  "checks": [
+    {
+      "id": "visual-regression",
+      "command": ["npx", "playwright", "test", "tests/visual.spec.ts"],
+      "evidence_files": ["tests/snapshots/home.png"]
+    }
+  ]
+}
+```
+
+- **B-Lite Red → Green**의 기본값은 `off`입니다. `red_green`에서 승인된 경로에 테스트와 일반 코드가 모두 있으면 먼저 테스트 파일만 작성합니다. 선택된 명령 또는 사례와 어댑터에서 Red가 확인돼야 구현으로 넘어갑니다. 이미 통과하거나 명령을 찾지 못하거나 구문 오류가 나면 중단합니다. 실패가 의도한 동작과 관련되는지는 진단 출력을 검토하세요. 확인한 테스트의 SHA-256을 고정하고 구현과 수리에서 제외합니다.
+- **환경 체크리스트**의 기본값은 빈 배열입니다. `derive`에 `--env`를 반복하면 HTTP 상태 코드와 멱등성, DB 롤백·마이그레이션·동시 쓰기, 외부 API 시간 초과·재시도·보상, 화면과 접근성 검사를 얻습니다. 워크플로 설정은 계획과 구현 입력에도 전달됩니다.
+- **차동 검증**은 기본적으로 꺼져 있습니다. 켜면 등록 검사를 통과한 뒤 어댑터가 있는 모든 구조화 문서에서 고정 경계 입력과 시드 기반 임의 입력을 대조합니다. `count`는 임의 입력 수이고 `include_invalid`는 잘못된 입력 포함 여부입니다. 불일치가 있으면 설정된 수리 한도 안에서 재검증하거나 중단합니다.
+
+아래 PowerShell 예제에서 `$scripts`는 스킬의 scripts 절대 경로이고 `$project`는 대상 Git 루트입니다. 파일 경로는 프로젝트 기준입니다.
+
+```powershell
+python -B "$scripts/spec_tdd.py" --root $project derive --spec specs/booking.json --cases tests/cases.json --env http-api --env sql-db
+python -B "$scripts/spec_tool.py" --root $project impact --spec specs/booking.json --target rule:capacity --cross-doc
+python -B "$scripts/spec_kdt.py" --root $project validate --scenario tests/checkout.json
+python -B "$scripts/spec_kdt.py" --root $project run --scenario tests/checkout.json --runner-cmd '["node","tests/runner.ts"]' --timeout 30
+python -B "$scripts/sdd_ci.py" --root $project check --change checkout --base-ref origin/main --trust-mode external-manifest --trust-manifest $manifest --project-id checkout
+```
+
+### 다단계 시나리오와 화면 회귀 검사
+
+키워드 주도 테스트(KDT)는 시나리오마다 실행기 프로세스를 한 번 호출하므로 여러 단계가 상태를 공유할 수 있습니다. 예를 들어 `tests/checkout.json`에 다음과 같이 작성합니다.
+
+```json
+{"version":1,"id":"checkout","scenarios":[{"name":"rollback","steps":[
+  {"keyword":"reserve","args":{"qty":2},"expect":{"ok":true}},
+  {"keyword":"charge","args":{"fail":true},"expect_error":"declined"},
+  {"keyword":"stock","args":{},"expect":{"available":10}}
+]}]}
+```
+
+실행기는 표준 입력에서 `scenario`와 각 단계의 `keyword`, `args`만 받습니다. 표준 출력의 `results` 배열에는 순서대로 `{"ok":true,"value":...}` 또는 `{"ok":false,"error":"declined"}`를 반환합니다. 결과 개수와 중첩 값까지 일치해야 하며 `true`와 `1`은 다릅니다. 앱의 테스트 명령에서 실행하거나 등록 검사로 연결하세요.
+
+Visual Regression은 앱의 화면 비교 명령에 `"evidence_files":["tests/snapshots/home.png"]`를 등록합니다. Golden Snapshot은 A3의 `verification_protected`로 분류되어 직접 편집이 차단됩니다. 리뷰에는 SHA-256과 바이너리 표시가 전달됩니다. 픽셀 비교는 앱 검사에서 수행하고 보호 입력 변경에는 사유·독립 검토·명시적 승인이 필요합니다. PNG 교체 후보의 `content`는 `data:image/png;base64,...` 형식입니다. 디코딩한 바이트의 해시를 승인에 연결하고 해당 변경 ID로 승인한 뒤에만 교체합니다. PNG 서명 확인과 실제 화면 비교는 별개입니다.
+
+### 정본 변경 요약과 팀 CI
+
+`spec_adapters.py`는 OpenAPI JSON의 메서드·경로와 스키마, SQL의 테이블·인덱스 선언, Protobuf의 메시지·서비스·RPC·열거형 변경을 `approval-summary.md` 원문 차이 위에 표시합니다. 요약은 검토 보조용이며 호환성 판정은 등록 검사에서 수행합니다. 비구조화 문서에 `"knowledge_file":"specs/api.notes.json"`을 추가하면 `{"sources":[],"decisions":[],"open_questions":[]}` 형식의 지식 파일도 정본으로 보호하고 승인과 리뷰에 포함합니다. 각 배열에는 비어 있지 않은 문자열이나 객체를 넣습니다.
+
+`impact --cross-doc`은 `.sdd/config.json`을 읽습니다. 다른 등록 파일은 `--config`로 지정합니다. `cross_document_impact`에는 의존 순서의 하위 문서, 코드·테스트 경로와 관련 공용 파일별 소비자 목록이 들어갑니다.
+
+`sdd_ci.py check`는 설정, 정본과 내용 감사, Markdown 동기화, 신뢰 기준선을 검사합니다. 신뢰 기준선을 강제하려면 CI에서 모드와 저장소 외부 경로를 지정하세요. 사용자 기준선은 `--trust-mode user-baseline --baselines-dir <dir>`로 선택합니다. 필수 매니페스트가 없거나 손상되거나 프로젝트·해시가 다르면 실패합니다. `--change`는 해당 완료 기록이 현재 상태와 일치해야 하므로 CI에 신뢰할 수 있는 완료 기록을 공급해야 합니다. `--base-ref`는 병합 기준점부터 HEAD까지 관리 파일이 바뀌면 변경 경로를 승인 범위에 포함한 현재 완료 기록과 깨끗한 추적 파일 상태를 요구합니다. 결과 JSON의 `passed`, `checks`, `violations`를 확인하세요. 성공은 종료 코드 0, 검증 실패는 1입니다.
 
 ## 예약 예제로 실행하기
 

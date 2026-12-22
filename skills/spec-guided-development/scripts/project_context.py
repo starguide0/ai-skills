@@ -213,6 +213,24 @@ def evidence(source, root):
     return result
 
 
+def cross_document_impact(cfg, path):
+    from graphlib import TopologicalSorter
+    docs = {doc['id']: doc for doc in cfg['documents']}
+    roots = {key for key, doc in docs.items() if doc['path'] == path}
+    require(len(roots) == 1 and len(docs) == len(cfg['documents']), 'Unknown or duplicate document')
+    order = TopologicalSorter({key: doc['depends_on'] for key, doc in docs.items()}).static_order()
+    downstream = []
+    for key in order:
+        require(key in docs, 'Unknown dependency: ' + key)
+        doc = docs[key]
+        if roots.intersection(doc['depends_on']):
+            roots.add(key)
+            downstream.append({field: doc[field] for field in ('id', 'path', 'code', 'tests')})
+    shared = {item['path']: sorted(item['consumers']) for item in cfg.get('shared_dependencies', [])
+              if roots.intersection(item['consumers'])}
+    return {'downstream_documents': downstream, 'shared_dependency_consumers': shared}
+
+
 def impact(spec, targets):
     from spec_ir import validate
     validate(spec)
