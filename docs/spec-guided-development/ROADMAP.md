@@ -51,35 +51,43 @@ SDD의 [content-policy.json](../../skills/spec-guided-development/assets/content
 
 ## 3. 단계별 로드맵
 
-### Phase 1 — 전 언어 사전 검증 통일 & SDD→TDD 코어 *(현재 착수 — Option B)*
+### Phase 1 — 전 언어 사전 검증 통일 & SDD→TDD 코어 *(완료 — Option B)*
 
 **목표:** Python 전용 코드 생성(`policy_generated.py`)을 완전히 제거해 C/C++/Rust/Go/TS/JS/Python 전 언어에서 100% 동일한 SDD 패턴을 확립하고, 스펙에서 TDD 테스트 의무와 차동 검증을 자동 유추한다.
 
 - **1-1. `policy_generated.py` 완전 제거 (전 언어 100% 일관성)**
   - `structured` 스펙의 생성 산출물을 언어 무관 `markdown`(`docs/*.md`) 단일 뷰로 통일 (`spec_artifacts.py`, `spec_integration.py`, `sdd.py`, `workflow*.py`).
-  - `spec_tool.py cases`가 Python 전용 `adapter.py`뿐 아니라 **임의 언어 실행 명령(`adapter_argv` — 예: `["node", "adapter.mjs"]`, `["go", "run", "./adapter"]`, `["./build/adapter"]`)**을 stdin/stdout JSON 계약으로 직접 실행할 수 있도록 일반화.
+  - `spec_tool.py cases`가 Python 전용 `adapter.py`뿐 아니라 **임의 언어 실행 명령(`adapter_argv` — 예: `["node", "src/adapter.ts"]`, `["go", "run", "./adapter"]`, `["./build/adapter"]`)**을 stdin/stdout JSON 계약으로 직접 실행할 수 있도록 일반화.
   - 기존 예제(`examples/executable-booking/`), 단위 테스트, `tools/sdd_benchmark/` 3도메인 시나리오를 코드 생성 없는 순수 계약+검증 구조로 일괄 전환.
-- **1-2. `scripts/spec_tdd.py` 신규 구현 (언어 무관 SDD → TDD)**
-  - `derive`: `sdd-ir/1` 스펙에서 입력 경계·타입 오류 / 제약 경계 / 결정 분기 / 상태 전이 + 미일치 전이 테스트 의무를 **언어 중립 JSON**으로 결정론적 추출.
+- **1-2. `scripts/spec_tdd.py` 신규 구현 (언어 무관 DDT · SDD → TDD)**
+  - `derive`: `sdd-ir/1` 스펙에서 입력 경계·타입 오류 / 제약 경계 / 결정 분기 / 상태 전이 + 미일치 전이 테스트 의무를 **언어 중립 JSON(DDT)**으로 결정론적 추출.
   - **순환 검증 방지(Anti-Tautology):** 비즈니스 기대값은 `expected: null`(HITL 확정 대기)로 비워두고, `non_authoritative_spec_preview`를 참고용으로만 분리 표시. `kind: "review"` 규칙(DB·외부 API)은 `integration_test_obligations` 체크리스트로 분리 추출.
   - `--cases` 빈틈 진단: 기존 `tests/cases.json`과 대조해 미커버 의무(`uncovered_ids`)를 보고.
-  - `diff-test`: `spec_ir.evaluate()` 오라클을 기준으로 경계값 + 결정적 시드 기반 무작위 입력 N건을 임의 언어 앱 프로세스(`--adapter-cmd`)에 대입해 1:1 차동 검증 수행.
-  - `check-red`: 구현 전 테스트 명령(`--check-cmd`: `ctest`, `cargo test`, `go test`, `vitest`, `pytest` 등) 또는 `cases`+어댑터를 먼저 실행해 문법·설정 오류가 아닌 **실제 계약 실패(Red)** 발생 여부를 확인.
-- **1-3. 다중 언어 시나리오 검증**
-  - 기존 Python 3도메인 회귀 + **다중 언어(Python, Node.js/JS·TS, C/C++/Go/Rust 중 Docker 또는 로컬 가용 런타임)**에서 동일한 `specs/*.json` + `spec_tdd.py` + 네이티브 테스트로 End-to-End 검증 완료.
+  - `diff-test`: `spec_ir.evaluate()` 오라클을 기준으로 경계값 + 스펙 규칙 상수 스케일을 반영한 시드 기반 무작위 입력 N건(+ 선택 `--include-invalid`)을 임의 언어 앱 프로세스(`--adapter-cmd`)에 대입해 1:1 차동 검증 수행.
+  - `check-red`: 구현 전 테스트 명령(`--check-cmd`: `ctest`, `cargo test`, `go test`, `vitest`, `pytest` 등) 또는 `cases`+어댑터를 먼저 실행해 Python·TS·Go·Rust·CTest의 문법/빌드 오류가 아닌 **실제 계약 실패(Red)** 발생 여부를 확인.
+- **1-3. 다중 언어 검증 완료**
+  - 전체 회귀 테스트(SDD 362건 + 벤치마크 173건) 통과 + **Python · TypeScript(Node 26) · Go(Docker) · Rust(Docker)** 4개 런타임 E2E 통과 + TypeScript/Go 라이브 Codex E2E 및 11종 악의적 예외·변조 방어 확인(`.py` 생성 0개).
 
 ---
 
-### Phase 2 — 표준 스펙 어댑터 확장 & 팀 CI 거버넌스
+### Phase 2 — 표준 스펙 어댑터 · B-Lite TDD 게이트 · QA 확장 & 팀 CI 거버넌스
 
-**목표:** `sdd-ir/1` 외의 표준 스펙(`api-contract`, `data-contract`, `architecture`, `design`, NFR)을 SDD 커널에 플러그인 형태로 통합하고, 팀 단위 강제력을 확보한다.
+**목표:** `sdd-ir/1` 외의 표준 스펙(`api-contract`, `data-contract`, `architecture`, `design`, NFR)을 SDD 커널에 플러그인 형태로 통합하고, B-Lite TDD 게이트와 다단계 시나리오·CI 강제력을 확보한다.
 
-- **2-1. Spec Verifier Adapter 규격 (Pluggable Spec Types)**
-  - `specs/*.json` 외에 `openapi.yaml`, `*.proto`, SQL/Prisma 스키마 등을 SDD 정본으로 등록하고, 각 포맷 전용 diff/검증기(`oasdiff`, `buf breaking`, schema diff)를 어댑터로 연결해 `approval-summary.md`에 구조적 변경 요약을 자동 반영.
-  - 비-`sdd-ir` 정본에도 사이드카 `knowledge` 메타데이터(결정 이유·출처·미결 질문)를 바인딩해 "왜 이 API/스키마가 이렇게 바뀌었는가"를 세션 간 영구 보존.
-- **2-2. 교차 문서 그래프(`depends_on`) `impact` 확장**
-  - 단일 `specs/*.json` 내부에 한정된 `spec_tool.py impact`를 다중 문서 `depends_on` DAG 전체로 확장해, 상위 계약 변경 시 영향받는 모든 하위 도메인·테스트 의무를 자동 추적.
-- **2-3. 팀 단위 CI 게이트 (`sdd ci-check`)**
+- **2-1. B-Lite TDD 게이트 & 환경별 체크리스트 (언어 무관 강제, 코드 생성 제외)**
+  - `workflow.py`에 선택적 Red→Green 강제 모드(`test_authoring → verify_red(A3 봉인) → implementing → verifying`) 추가.
+  - `.sdd/config.json`의 앱 환경 프로파일(`http-api`, `sql-db`, `external-api`)에 따라 401/403·409·멱등성·원자적 롤백·타임아웃·재시도 통합 테스트 체크리스트 JSON을 자동 추출.
+  - `sdd.py verify --run`에서 선택적으로 `spec_tdd.py diff-test`를 완료 게이트에 통합.
+  - **명시적 제외:** 프레임워크별(`vitest`/`jest`/`pytest`/`gtest`/`go test`/`cargo test`) 테스트 소스코드 자동 생성기는 비대화·언어 종속 재발 방지를 위해 넣지 않고 LLM 작성 + Python Red/Green 검수로 분리 유지.
+- **2-2. QA 테스트 기법 적용 기준 (DDT · KDT · Visual Regression · Record & Playback)**
+  - **DDT (데이터 주도):** Phase 1 완료(`tests/cases.json` + `spec_tdd.py`). 추후 HITL 검토 편의를 위한 CSV/Markdown 표 변환만 선택 보강.
+  - **KDT (키워드/시나리오 주도):** 단일 호출 DDT의 한계인 다단계 상태·통합 흐름(`step → assert` JSON 시나리오)을 표현하는 **선택적 시나리오 어댑터**로 도입(Step 구현은 각 앱 언어 테스트가 담당).
+  - **Visual Regression (시각적 회귀):** `design`(UI) 스펙 프로젝트에서 Playwright/Percy/Chromatic 등을 외부 `checks[]`로 연결하고, **기준 스크린샷(Golden Snapshot)을 SDD A3 보호 검증 입력(`verification_protected`)으로 봉인**해 AI의 무단 스냅샷 덮어쓰기를 차단(SDD 코어에 이미지 비교기 직접 구현 안 함).
+  - **Record & Playback (녹화 재생):** DOM 변경 취약성과 비즈니스 의도(스펙) 부재로 **SDD 도입 제외**(QA 초기 버그 재현 참고용으로만 외부 사용).
+- **2-3. Spec Verifier Adapter 규격 & 교차 문서 `impact`**
+  - `openapi.yaml`, `*.proto`, SQL/Prisma 스키마 등을 SDD 정본으로 등록하고 포맷 전용 diff/검증기(`oasdiff`, `buf breaking`, schema diff)와 사이드카 `knowledge`를 연결.
+  - 단일 `specs/*.json` 내부에 한정된 `spec_tool.py impact`를 다중 문서 `depends_on` DAG 전체로 확장.
+- **2-4. 팀 단위 CI 게이트 (`sdd ci-check`)**
   - 로컬 호스트 훅(AI 파일편집 도구 차단)의 범위 밖인 셸 리다이렉션·외부 IDE 수동 편집·PR 병합 단계를 검증하는 `sdd ci-check` CLI 추가 (외부 trust manifest 대조 + 승인 완료 영수증 검증 + 보호 검증 입력 무결성 확인).
 
 ---
@@ -105,6 +113,6 @@ SDD의 [content-policy.json](../../skills/spec-guided-development/assets/content
 
 | 단계 | 핵심 산출물 | 검증 기준 |
 |---|---|---|
-| **Phase 1** | `policy_generated.py` 제거, 범용 `adapter_argv`, `scripts/spec_tdd.py` | 기존 전체 회귀 테스트 + `test_spec_tdd` + 다중 언어(Python·JS/TS·네이티브 컴파일 언어) E2E 시나리오 통과 |
-| **Phase 2** | 표준 스펙 어댑터(OpenAPI/SQL 등), 교차 문서 `impact`, `sdd ci-check` | 다중 포맷 정본 승인·변경 추적 및 PR CI 변조 차단 테스트 통과 |
+| **Phase 1 (완료)** | `policy_generated.py` 제거, 범용 `adapter_argv`, `scripts/spec_tdd.py` (DDT) | SDD 362 + 벤치마크 173 unittest + Python/TS/Go/Rust E2E + TS/Go 11종 방어 프로브 통과 |
+| **Phase 2** | B-Lite TDD 게이트, KDT 시나리오 어댑터, Visual A3 패턴, 표준 스펙 어댑터, `sdd ci-check` | Red→Green 강제, 다단계 시나리오, 다중 포맷 승인·변경 추적 및 PR CI 변조 차단 통과 |
 | **Phase 3** | `scripts/spec_jdm.py` (선택 플러그인), JDM 등가성 검증기 | `spec_ir.evaluate()` ↔ `zen-engine` 차동 등가성 100% 일치 + 버전 스큐 차단 확인 |

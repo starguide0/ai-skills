@@ -188,7 +188,57 @@ class TddTests(unittest.TestCase):
         native([sys.executable, '-c', 'assert False'], True)
         for program in ['pass', 'def bad(', 'import missing_sdd_module', 'exit(127)', 'exit(9009)']:
             native([sys.executable, '-c', program], False)
+        for msg in ('[build failed]', 'error: could not compile', 'ERR_INVALID_TYPESCRIPT_SYNTAX', 'No tests were found'):
+            native([sys.executable, '-c', f'import sys; print({msg!r}, file=sys.stderr); sys.exit(1)'], False)
         native(['missing-sdd-executable-12345'], False)
+
+    def test_large_and_negative_threshold_scale_sampling_catches_hidden_bug(self):
+        spec = {
+            'version': 1, 'id': 'tier-discount', 'title': 'Tier discount',
+            'inputs': {
+                'subtotal': {'type': 'integer', 'minimum': 0, 'unit': 'krw'},
+                'delta': {'type': 'integer'},
+            },
+            'rules': [
+                {'id': 'eligible', 'title': 'Minimum order', 'kind': 'constraint', 'depends_on': [],
+                 'assert': {'op': 'gte', 'args': [{'input': 'subtotal'}, {'value': 30000, 'unit': 'krw'}]}},
+                {'id': 'non-deep-negative', 'title': 'Delta floor', 'kind': 'constraint', 'depends_on': [],
+                 'assert': {'op': 'gte', 'args': [{'input': 'delta'}, -5000]}},
+            ],
+        }
+        drawn = list(spec_tdd.samples(spec, 60, 42))
+        self.assertTrue(any(row['subtotal'] >= 15000 for row in drawn))
+        self.assertTrue(any(row['subtotal'] > 30000 for row in drawn))
+        self.assertTrue(any(row['delta'] < -1000 for row in drawn))
+
+    def test_diff_test_include_invalid_catches_loose_schema_and_supports_zero_inputs(self):
+        # Loose adapter that accepts missing/extra/wrong-type inputs silently fails --include-invalid
+        loose = self.root / 'src/loose_adapter.py'
+        loose.write_text(
+            'import json, sys\n'
+            'v = json.load(sys.stdin)\n'
+            'seats = int(v.get("seats", 0))\n'
+            'req = int(v.get("requested", 1))\n'
+            'cap = seats >= req\n'
+            'acc = cap and v.get("state") == "pending" and v.get("event") == "confirm"\n'
+            'print(json.dumps({"results": {"capacity": cap, "accept": acc, '
+            '"remaining": seats - (req if acc else 0), "next-state": "confirmed" if acc else v.get("state", "pending")}}))\n',
+            encoding='utf-8',
+        )
+        # Valid-only diff-test passes on loose adapter, while --include-invalid catches schema violations!
+        self.assertTrue(self.cli('diff-test', '--adapter', 'src/loose_adapter.py', '--count', '5')['passed'])
+        bad = self.cli('diff-test', '--adapter', 'src/loose_adapter.py', '--count', '5', '--include-invalid', code=1)
+        self.assertTrue(bad['mismatches'])
+
+        # Zero-input constant spec works cleanly in derive and samples
+        const_spec = {
+            'version': 1, 'id': 'policy-const', 'title': 'Constant policy', 'inputs': {},
+            'rules': [{'id': 'policy-currency', 'title': 'Currency', 'kind': 'decision', 'depends_on': [],
+                       'output': {'type': 'string'}, 'hit_policy': 'unique', 'cases': [], 'otherwise': 'krw'}],
+        }
+        derived = spec_tdd.derive(const_spec)
+        self.assertTrue(derived['obligations'])
+        self.assertTrue(list(spec_tdd.samples(const_spec, 3, 7)))
 
 
 if __name__ == '__main__':

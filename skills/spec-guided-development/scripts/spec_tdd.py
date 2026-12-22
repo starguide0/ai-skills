@@ -243,48 +243,62 @@ def derive(spec, cases=None):
     return result
 
 
-def random_value(d, rng):
+def random_value(d, rng, scale=100):
     if 'enum' in d:
         return rng.choice(d['enum'])
     if d['type'] == 'boolean':
         return rng.choice([True, False])
     if d['type'] == 'string':
         return ''.join(rng.choices('abcXYZ09 한字', k=rng.randrange(17)))
-    low = d.get('minimum', min(-100, d.get('maximum', 0) - 100))
-    high = d.get('maximum', max(100, low + 100))
-    return rng.randint(low, high)
+    span = min(max(100, int(scale) * 2), 10**9)
+    low_full = d.get('minimum', min(-span, d.get('maximum', 0) - span))
+    high_full = d.get('maximum', max(span, low_full + span))
+    low_small = max(low_full, d.get('minimum', min(-100, high_full - 100)))
+    high_small = min(high_full, max(100, low_small + 100))
+    if (low_full < low_small or high_full > high_small) and rng.random() < 0.5:
+        return rng.randint(low_full, high_full)
+    return rng.randint(low_small, high_small)
 
 
-def samples(spec, count, seed):
+def samples(spec, count, seed, include_invalid=False):
     pool = domains(spec)
     base = {k: values[0] for k, values in pool.items()}
     seen = {json.dumps(base, sort_keys=True)}
     yield base
     for goal in derive(spec)['obligations']:
-        if 'inputs' not in goal or goal['kind'] == 'input_invalid':
+        if 'inputs' not in goal:
             continue
-        probes = [goal['inputs']]
-        if goal.get('probe') == 'equal':
-            for name, value in goal['inputs'].items():
-                if type(value) is int:
-                    for delta in (-1, 1):
-                        if valid(value + delta, spec['inputs'][name]):
-                            probes.append({**goal['inputs'], name: value + delta})
+        if goal['kind'] == 'input_invalid':
+            if not include_invalid:
+                continue
+            probes = [goal['inputs']]
+        else:
+            probes = [goal['inputs']]
+            if goal.get('probe') == 'equal':
+                for name, value in goal['inputs'].items():
+                    if type(value) is int:
+                        for delta in (-1, 1):
+                            if valid(value + delta, spec['inputs'][name]):
+                                probes.append({**goal['inputs'], name: value + delta})
         for values in probes:
             key = json.dumps(values, sort_keys=True)
             if key not in seen:
                 seen.add(key)
                 yield values
+    scales = {
+        k: max((abs(n) for n in pool[k] if type(n) is int), default=100)
+        for k, d in spec['inputs'].items() if d['type'] == 'integer'
+    }
     rng = random.Random(seed)
     for _ in range(count):
-        yield {k: random_value(d, rng) for k, d in sorted(spec['inputs'].items())}
+        yield {k: random_value(d, rng, scales.get(k, 100)) for k, d in sorted(spec['inputs'].items())}
 
 
-def diff_test(root, spec, argv, count, seed, timeout):
+def diff_test(root, spec, argv, count, seed, timeout, include_invalid=False):
     require(count >= 0, 'count must be nonnegative')
     mismatches = []
     tested = 0
-    for values in samples(spec, count, seed):
+    for values in samples(spec, count, seed, include_invalid=include_invalid):
         tested += 1
         reference, _ = evaluate(spec, values)
         actual = spec_tool.observe(root, argv, values, timeout)
@@ -305,7 +319,10 @@ def check_red(root, spec, cases, argv, timeout):
                                   errors='replace', timeout=timeout)
         output = proc.stdout + '\n' + proc.stderr
         broken = ('SyntaxError', 'IndentationError', 'ModuleNotFoundError', 'ImportError',
-                  "can't open file", 'command not found', 'Cannot find module')
+                  "can't open file", 'command not found', 'Cannot find module',
+                  'ERR_INVALID_TYPESCRIPT_SYNTAX', 'ERR_MODULE_NOT_FOUND',
+                  '[build failed]', 'syntax error:', 'cannot find package', 'no Go files in',
+                  'error: could not compile', 'No tests were found')
         red = 0 < proc.returncode < 2**31 and proc.returncode not in (126, 127, 9009)
         return {'red_confirmed': red and not any(token in output for token in broken),
                 'exit_code': proc.returncode, 'output': output[-2000:]}
@@ -334,6 +351,7 @@ def main():
         if name == 'diff-test':
             p.add_argument('--count', type=int, default=100)
             p.add_argument('--seed', type=int, default=42)
+            p.add_argument('--include-invalid', action='store_true')
         else:
             group.add_argument('--check-cmd')
             p.add_argument('--cases')
@@ -367,7 +385,8 @@ def main():
         if args.command == 'check-red':
             result = check_red(root, spec, cases, argv, args.timeout)
             return result, int(not result['red_confirmed'])
-        result = diff_test(root, spec, argv, args.count, args.seed, args.timeout)
+        result = diff_test(root, spec, argv, args.count, args.seed, args.timeout,
+                           include_invalid=getattr(args, 'include_invalid', False))
         return result, int(not result['passed'])
     except (ValueError, OSError, subprocess.TimeoutExpired, RecursionError) as exc:
         key = 'red_confirmed' if args.command == 'check-red' else 'passed'
