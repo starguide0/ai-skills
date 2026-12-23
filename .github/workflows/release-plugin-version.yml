@@ -54,7 +54,7 @@ jobs:
           # 3. marketplace.json
           MARKETPLACE=".claude-plugin/marketplace.json"
           if [ -f "$MARKETPLACE" ]; then
-            jq ".metadata.version = \"$VERSION\" | (.plugins[] | select(.name == \"roy-skills\") | .version) = \"$VERSION\"" "$MARKETPLACE" > tmp.json && mv tmp.json "$MARKETPLACE"
+            jq ".metadata.version = \"$VERSION\" | .plugins |= map(.version = \"$VERSION\")" "$MARKETPLACE" > tmp.json && mv tmp.json "$MARKETPLACE"
           fi
 
       - name: Generate Skills changelogs

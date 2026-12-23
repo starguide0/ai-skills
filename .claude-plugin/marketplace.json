@@ -11,17 +11,151 @@
   "plugins": [
     {
       "name": "roy-skills",
-      "description": "Reusable engineering skills including testing, architecture, incident analysis, and spec-guided development",
+      "description": "All-in-one bundle of reusable engineering skills including spec-guided development, multi-AI orchestration, testing, architecture, incident analysis, and skill auditing",
       "category": "Testing & Quality",
       "keywords": [
+        "skills",
+        "sdd",
+        "orchestrator",
         "testing",
         "architecture",
+        "incident",
         "e2e",
-        "workflow",
+        "workflow"
+      ],
+      "version": "3.0.1",
+      "source": "./",
+      "author": {
+        "name": "Roy",
+        "email": "sunglaeroh@gmail.com"
+      }
+    },
+    {
+      "name": "spec-guided-development",
+      "description": "Local Spec-Guided Development (SDD) skill with canonical sdd-ir/1 specs, language-agnostic DDT/KDT verification, optional B-Lite Red-Green gate, structural diff summaries, and CI gate",
+      "category": "Development Workflows",
+      "keywords": [
+        "sdd",
+        "specification",
+        "tdd",
+        "kdt",
+        "governance",
+        "verification"
+      ],
+      "version": "3.0.1",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/spec-guided-development"
+      ],
+      "author": {
+        "name": "Roy",
+        "email": "sunglaeroh@gmail.com"
+      }
+    },
+    {
+      "name": "queen-orchestrator",
+      "description": "Host-agnostic Queen-Worker multi-AI orchestrator skill with role-based backend routing, zero-file JSON communication, and automatic native subagent fallback",
+      "category": "Development Workflows",
+      "keywords": [
+        "orchestrator",
+        "multi-agent",
+        "delegation",
+        "codex",
+        "opencode",
+        "ollama"
+      ],
+      "version": "3.0.1",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/queen-orchestrator"
+      ],
+      "author": {
+        "name": "Roy",
+        "email": "sunglaeroh@gmail.com"
+      }
+    },
+    {
+      "name": "e2e-test",
+      "description": "Enterprise E2E test orchestration skill for planning, data preparation, scheduling, execution, and reporting",
+      "category": "Testing & Quality",
+      "keywords": [
+        "e2e",
+        "testing",
+        "playwright",
+        "qa",
         "automation"
       ],
       "version": "3.0.1",
       "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/e2e_test"
+      ],
+      "author": {
+        "name": "Roy",
+        "email": "sunglaeroh@gmail.com"
+      }
+    },
+    {
+      "name": "refresh-architecture",
+      "description": "Codebase analysis skill that refreshes and explores structured project architecture metadata under .architecture/",
+      "category": "Development Workflows",
+      "keywords": [
+        "architecture",
+        "metadata",
+        "codebase",
+        "analysis"
+      ],
+      "version": "3.0.1",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/refresh_architecture"
+      ],
+      "author": {
+        "name": "Roy",
+        "email": "sunglaeroh@gmail.com"
+      }
+    },
+    {
+      "name": "incident",
+      "description": "Structured 5-phase incident analysis workflow with persistent state management",
+      "category": "Operations",
+      "keywords": [
+        "incident",
+        "rca",
+        "troubleshooting",
+        "operations"
+      ],
+      "version": "3.0.1",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/incident"
+      ],
+      "author": {
+        "name": "Roy",
+        "email": "sunglaeroh@gmail.com"
+      }
+    },
+    {
+      "name": "analyze-skill",
+      "description": "Systematic skill quality auditor supporting AUTO and CUSTOM inspection protocols across HYBRID, PROMPT, and SINGLE skills",
+      "category": "Testing & Quality",
+      "keywords": [
+        "skill",
+        "audit",
+        "quality",
+        "review"
+      ],
+      "version": "3.0.1",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/analyze-skill"
+      ],
       "author": {
         "name": "Roy",
         "email": "sunglaeroh@gmail.com"

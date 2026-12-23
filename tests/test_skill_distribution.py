@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -99,6 +100,42 @@ class SkillDistributionTest(unittest.TestCase):
             )
             self.assertTrue((source / "tools/sdd_benchmark/scenario.json").exists())
             self.assertFalse((install / "tools").exists())
+
+    def test_marketplace_manifest_covers_all_skills(self):
+        claude_plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        cursor_plugin = json.loads((ROOT / ".cursor-plugin/plugin.json").read_text(encoding="utf-8"))
+        marketplace = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
+
+        version = claude_plugin["version"]
+        self.assertEqual(cursor_plugin["version"], version)
+        self.assertEqual(marketplace["metadata"]["version"], version)
+
+        plugins = marketplace["plugins"]
+        names = [entry["name"] for entry in plugins]
+        self.assertEqual(len(names), len(set(names)), "Duplicate plugin names in marketplace.json")
+        self.assertIn("roy-skills", names)
+
+        for entry in plugins:
+            self.assertEqual(entry["version"], version, f"Version mismatch for {entry['name']}")
+
+        expected_skill_paths = {
+            f"./skills/{skill_dir.name}"
+            for skill_dir in (ROOT / "skills").iterdir()
+            if skill_dir.is_dir() and (skill_dir / "SKILL.md").is_file()
+        }
+        individual_skill_paths = set()
+        for entry in plugins:
+            if entry["name"] == "roy-skills":
+                continue
+            self.assertIs(entry.get("strict"), False, f"{entry['name']} must set strict=false")
+            skills = entry.get("skills")
+            self.assertIsInstance(skills, list)
+            self.assertEqual(len(skills), 1, f"{entry['name']} should map to one skill folder")
+            rel_path = skills[0]
+            self.assertTrue((ROOT / rel_path / "SKILL.md").is_file(), f"Missing SKILL.md for {rel_path}")
+            individual_skill_paths.add(rel_path)
+
+        self.assertEqual(individual_skill_paths, expected_skill_paths)
 
 
 if __name__ == "__main__":
