@@ -1,6 +1,7 @@
 """Bounded subprocess calls with owned-descendant cleanup on timeout."""
 import os
 import signal
+import shutil
 import subprocess
 import ctypes
 
@@ -129,6 +130,16 @@ def run(args, *, input=None, capture_output=False, timeout=None, check=False, **
     if os.name != 'nt':
         kwargs['start_new_session'] = owns_group
     if os.name == 'nt':
+        if (isinstance(args, (list, tuple)) and args and isinstance(args[0], str)
+                and not any(c in args[0] for c in '/\\:') and not os.path.splitext(args[0])[1]):
+            resolved = shutil.which(args[0], path=env.get('PATH'))
+            if resolved:
+                # Windows may interpret batch arguments through cmd even with shell=False.
+                if resolved.lower().endswith(('.cmd', '.bat')):
+                    for arg in (resolved, *args[1:]):
+                        if any(c in os.fsdecode(arg) for c in '"&|<>^%!\r\n'):
+                            raise ValueError('Unsafe Windows batch argument')
+                args = [resolved, *args[1:]]
         kwargs['creationflags'] = kwargs.get('creationflags', 0) | 0x00000004  # CREATE_SUSPENDED
     process = subprocess.Popen(args, env=env, **kwargs)
     job = None

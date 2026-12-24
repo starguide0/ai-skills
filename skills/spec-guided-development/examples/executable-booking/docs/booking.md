@@ -5,7 +5,7 @@
 - 명세 버전: `sdd-ir/1`
 - 명세 ID: `booking`
 - 명세 SHA-256: `250e1cf312f28ba976697e8f5c980fc2ca00894031458db2cd7764d2b0b1283e`
-- 변환기 SHA-256: `c72a4bc62d5d2c01c1d946eb417ddbc614311252480b0116eefb4eb867ab7b5a`
+- 변환기 SHA-256: `6a5e07f7b9e74f81e0ce6c6c8e373b04482961cdf6a8fc2ad9e25344b37bab9d`
 
 ## 입력
 

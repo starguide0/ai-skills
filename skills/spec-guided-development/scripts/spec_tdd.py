@@ -1,5 +1,7 @@
 """Derive test obligations, compare adapters and check the pre-implementation Red phase."""
 import argparse
+from datetime import date
+from decimal import Decimal
 import itertools
 import json
 from pathlib import Path
@@ -11,7 +13,7 @@ import process_runner
 import spec_artifacts
 import spec_ir
 import spec_tool
-from spec_runtime import check_inputs, check_value, require
+from spec_runtime import VALUE_TYPES, scalar, check_inputs, check_value, require
 
 
 def valid(value, descriptor):
@@ -24,6 +26,8 @@ def valid(value, descriptor):
 
 def literals(expr):
     if isinstance(expr, dict):
+        if pair := spec_ir.literal(expr):
+            yield pair[0]
         if 'value' in expr:
             yield expr['value']
         for arg in expr.get('args', []):
@@ -32,13 +36,118 @@ def literals(expr):
         yield expr
 
 
-def domains(spec):
-    """Small ordered search domains, including neighbours of comparison constants."""
-    numbers = [0, 1, -1, 2]
-    strings = ['', 'sample']
-    for d in spec['inputs'].values():
-        numbers.extend(d[k] for k in ('minimum', 'maximum') if k in d)
-        numbers.extend(v for v in d.get('enum', []) if type(v) is int)
+def ticks(value, d):
+    """Discrete positions for inclusive bounds, neighbours and sampling."""
+    if d['type'] == 'date':
+        return date.fromisoformat(value).toordinal()
+    if d['type'] == 'decimal':
+        return int(check_value(value, {'type': 'decimal', 'scale': d['scale']}, 'tick').replace('.', ''))
+    return value
+
+
+def wire(n, d):
+    if d['type'] == 'date':
+        return date.fromordinal(n).isoformat()
+    if d['type'] == 'decimal':
+        digits = tuple(map(int, str(abs(n))))
+        return format(Decimal((int(n < 0), digits, -d['scale'])), 'f')
+    return n
+
+
+def limits(d, span=1000):
+    if d['type'] == 'date':
+        return (ticks(d.get('minimum', '0001-01-01'), d), ticks(d.get('maximum', '9999-12-31'), d))
+    low = ticks(d['minimum'], d) if 'minimum' in d else None
+    high = ticks(d['maximum'], d) if 'maximum' in d else None
+    if low is None:
+        low = min(-span, high - span) if high is not None else -span
+    return low, high if high is not None else max(span, low + span)
+
+
+def decimal_limits(d, rng, scale_ticks):
+    if 'maximum' not in d and rng.random() < .5:
+        return limits(d, min(max(1000, scale_ticks * 2), 10**12))
+    return limits(d)
+
+
+def array_value(d, size, rng=None, scale_ticks=0, spec_strings=(), edges=()):
+    items = d['items']
+    if rng and size and 'enum' not in items:
+        unique = d.get('unique_items')
+        if items['type'] == 'string' and spec_strings:
+            mode = rng.randrange(3)
+            if mode == 0:
+                size = min(size, len(spec_strings)) if unique else size
+                size = max(size, d.get('min_items', 0))
+            count = (size, max(1, size // 2), 0)[mode]
+            values = (rng.sample(spec_strings, min(count, len(spec_strings))) if unique
+                      else rng.choices(spec_strings, k=count))
+            for i in itertools.count():
+                if len(values) == size:
+                    break
+                if str(i) not in spec_strings:
+                    values.append(str(i))
+            rng.shuffle(values)
+            return values
+        if items['type'] == 'decimal' and edges and rng.random() < .25:
+            row = array_value(d, max(1, d.get('min_items', 0)))
+            row[0] = rng.choice(edges)
+            if valid(row, d):
+                return row
+    if not d.get('unique_items'):
+        if rng:
+            return [random_value(items, rng, scale_ticks=scale_ticks) for _ in range(size)]
+        return [next(v for v in scalar_pool(items) if valid(v, items))] * size
+    if 'enum' in items or items['type'] == 'boolean':
+        pool = items.get('enum', [False, True])
+        size = min(size, len(pool))
+        return rng.sample(pool, size) if rng else pool[:size]
+    if items['type'] == 'string':
+        values = [str(i) for i in range(size)]
+    else:
+        low, high = (decimal_limits(items, rng, scale_ticks)
+                     if rng and items['type'] == 'decimal' else limits(items))
+        size = min(size, high - low + 1)
+        start = rng.randint(low, high - size + 1) if rng else low
+        values = [wire(start + i, items) for i in range(size)]
+    if rng:
+        rng.shuffle(values)
+    return values
+
+
+def scalar_pool(d, integers=(0, 1), strings=('', 'sample')):
+    if 'enum' in d:
+        return d['enum']
+    kind = d['type']
+    if kind in ('integer', 'decimal', 'date'):
+        bounds = [d[k] for k in ('minimum', 'maximum') if k in d]
+        if kind == 'integer':
+            return list(integers) + bounds
+        seeds = bounds + (['2000-01-01'] if kind == 'date' else ['0', '1', '-1'])
+        plain = {'type': kind}
+        if kind == 'decimal':
+            plain['scale'] = d['scale']
+        seeds.extend(v for v in strings if valid(v, plain))
+        positions = (ticks(v, d) for v in seeds)
+        return [wire(n, d) for center in positions for n in (center, center - 1, center + 1)
+                if kind != 'date' or 1 <= n <= date.max.toordinal()]
+    return [False, True] if kind == 'boolean' else strings
+
+
+def array_pool(d, integers, strings):
+    lo, hi = d.get('min_items', 0), d.get('max_items', 1000)
+    for size in dict.fromkeys([lo, min(hi, lo + 1), min(hi, lo + 2), hi]):
+        yield array_value(d, size)
+    if hi:
+        # Let membership predicates see literal values, even with a minimum length.
+        row = array_value(d, max(1, lo))
+        for v in dict.fromkeys(scalar_pool(d['items'], integers, strings)):
+            if valid(v, d['items']):
+                yield [v, *row[1:]]
+
+
+def constants(spec):
+    numbers, strings, arrays = [], [], []
     for rule in spec['rules']:
         expressions = [rule.get('assert'), rule.get('otherwise')]
         for case in rule.get('cases', []):
@@ -49,38 +158,112 @@ def domains(spec):
                     numbers.append(v)
                 elif isinstance(v, str):
                     strings.append(v)
+                elif isinstance(v, list):
+                    arrays.append(v)
+                    strings.extend(x for x in v if isinstance(x, str))
+    return numbers, list(dict.fromkeys(strings)), arrays
+
+
+def date_offsets(numbers):
+    return sorted({abs(n) + delta for n in numbers if abs(n) <= 366 for delta in (-1, 0, 1)} | {0})
+
+
+def domains(spec):
+    """Small ordered search domains, including neighbours of comparison constants."""
+    offsets, texts, arrays = constants(spec)
+    strings = ['', 'sample', *texts]
+    numbers = [0, 1, -1, 2, *offsets]
+    for d in spec['inputs'].values():
+        numbers.extend(d[k] for k in ('minimum', 'maximum') if k in d and d['type'] == 'integer')
+        numbers.extend(v for v in d.get('enum', []) if type(v) is int)
     integers = [n + delta for n in numbers for delta in (0, -1, 1)]
     result = {}
     for name, d in sorted(spec['inputs'].items()):
-        pool = d.get('enum', {'integer': integers, 'boolean': [False, True], 'string': strings}[d['type']])
-        result[name] = [v for v in dict.fromkeys(pool) if valid(v, d)]
+        if d['type'] == 'array':
+            pool = list(array_pool(d, integers, strings)) + arrays
+        else:
+            pool = list(dict.fromkeys(scalar_pool(d, integers, strings)))
+        if d['type'] == 'date' and 'enum' not in d:
+            anchors = [d[k] for k in ('minimum', 'maximum') if k in d]
+            anchors += ['2024-02-28', *(v for v in texts if valid(v, {'type': 'date'}))]
+            shifts = date_offsets(offsets)
+            pool.extend(wire(pos, d) for anchor in anchors for shift in shifts for sign in (1, -1)
+                        if 1 <= (pos := ticks(anchor, d) + sign * shift) <= date.max.toordinal())
+            pool = dict.fromkeys(pool)
+        result[name] = [v for v in pool if valid(v, d)]
+        if d.get('nullable'):
+            result[name].append(None)
+        require(result[name], name + ': no valid input candidates')
     return result
 
 
-def schema_probes(definitions, base):
+def violations(d):
+    kind = d['type']
+    yield 'type', {'integer': True, 'boolean': 'not_bool', 'string': 123,
+                   'decimal': 1.25, 'date': 123, 'array': 'not_array'}[kind]
+    if not d.get('nullable'):
+        yield 'null', None
+    if kind == 'array':
+        lo, hi = d.get('min_items', 0), d.get('max_items', 1000)
+        item = array_value(d, 1)[0]
+        if lo:
+            yield 'min_items', array_value(d, lo - 1)
+        yield 'max_items', [item] * (hi + 1)
+        if hi:
+            yield 'items', [None] + array_value(d, max(0, lo - 1))
+        if d.get('unique_items') and hi >= 2:
+            yield 'unique_items', [item] * max(2, lo)
+        return
+    if kind == 'decimal':
+        yield 'scale', '0.' + '0' * d['scale'] + '1'
+    if kind == 'date':
+        yield 'date', '2025-02-29'
+    for bound, delta in [('minimum', -1), ('maximum', 1)]:
+        if bound in d:
+            n = ticks(d[bound], d) + delta
+            if kind != 'date' or 1 <= n <= date.max.toordinal():
+                yield bound, wire(n, d)
+    if 'enum' in d:
+        plain = {k: v for k, v in d.items() if k != 'enum'}
+        used = {check_value(v, plain, 'enum') for v in d['enum']}
+        for i in range(len(used) + 1):
+            if kind == 'boolean':
+                if i > 1:
+                    break
+                v = bool(i)
+            elif kind == 'string':
+                v = 'outside_enum' + '_' * i
+            else:
+                if kind == 'date' and i >= date.max.toordinal():
+                    break
+                v = wire(i + 1, d)
+            if v not in used:
+                yield 'enum', v
+                break
+
+
+def invalid_random_value(d, rng):
+    return rng.choice(list(violations(d)))[1]
+
+
+def schema_probes(definitions, base, version=2):
     yield 'extra', dict(base, _extra=True)
     for name, d in sorted(definitions.items()):
         yield name + ':missing', {k: v for k, v in base.items() if k != name}
-        wrong = {'integer': True, 'boolean': 'not_bool', 'string': 123}[d['type']]
-        yield name + ':type', {**base, name: wrong}
-        for bound, delta in [('minimum', -1), ('maximum', 1)]:
-            if bound in d:
-                yield name + ':' + bound, {**base, name: d[bound] + delta}
-        if 'enum' in d:
-            outside = {'integer': 0, 'string': 'outside_enum', 'boolean': False}[d['type']]
-            while outside in d['enum']:
-                if type(outside) is bool:
-                    outside = True if not outside else None
-                    if outside is None:
-                        break
-                else:
-                    outside += 1 if type(outside) is int else '_'
-            if outside is not None:
-                yield name + ':enum', {**base, name: outside}
+        for reason, value in violations(d):
+            if version == 2 or reason != 'null':
+                yield name + ':' + reason, {**base, name: value}
 
 
 def boundaries(definitions):
     for name, d in sorted(definitions.items()):
+        if d.get('nullable'):
+            yield name, 'null', None
+        if d['type'] == 'array':
+            for label, size in [('min_items', d.get('min_items', 0)), ('max_items', d.get('max_items', 1000))]:
+                v = array_value(d, size)
+                if len(v) == size:
+                    yield name, label, v
         for bound in ('minimum', 'maximum'):
             if bound in d and valid(d[bound], d):
                 yield name, bound, d[bound]
@@ -143,6 +326,12 @@ def candidates(pool, base):
     for name, values in pool.items():
         for v in values[1:]:
             yield {**base, name: v}
+    # Exercise guarded branches before the bounded product fixes early fields.
+    nullable = {k: None for k, values in pool.items() if None in values}
+    if nullable:
+        for name, values in pool.items():
+            for v in values:
+                yield {**base, **nullable, name: v}
     for values in itertools.islice(itertools.product(*pool.values()), 4096):
         yield dict(zip(pool, values))
 
@@ -158,12 +347,30 @@ def covers_invalid(goal, values, definitions):
     if set(values) != set(definitions):
         return False
     d, v = definitions[key], values[key]
-    wrong = type(v) is not {'integer': int, 'string': str, 'boolean': bool}[d['type']]
-    if wrong or reason == 'type':
-        return wrong and reason == 'type'
+    if v is None:
+        return reason == 'null' and not d.get('nullable')
+    if type(v) is not VALUE_TYPES[d['type']]:
+        return reason == 'type'
+    if d['type'] == 'array':
+        if reason == 'min_items':
+            return len(v) < d['min_items']
+        if reason == 'max_items':
+            return len(v) > d.get('max_items', 1000)
+        if any(not valid(item, d['items']) for item in v):
+            return reason == 'items'
+        items = [check_value(item, d['items'], key) for item in v]
+        return reason == 'unique_items' and len(set(items)) < len(items)
+    try:
+        parsed = scalar(v, d, key)
+    except ValueError:
+        return reason == 'date' or (reason == 'scale' and v.partition('.')[2].isdigit()
+                                    and len(v.partition('.')[2]) > d['scale'])
     if reason == 'enum':
-        return v not in d['enum']
-    return v < d[reason] if reason == 'minimum' else v > d[reason]
+        return parsed not in [scalar(item, d, key) for item in d['enum']]
+    if reason in ('minimum', 'maximum'):
+        bound = scalar(d[reason], d, key)
+        return parsed < bound if reason == 'minimum' else parsed > bound
+    return False
 
 
 def audit(spec, cases, obligations):
@@ -190,7 +397,13 @@ def audit(spec, cases, obligations):
             elif goal['kind'] == 'input_invalid':
                 continue
             elif goal['kind'] == 'input_boundary':
-                hit = values[goal['input']] == goal['value']
+                name = goal['input']
+                d = spec['inputs'][name]
+                actual, expected = values[name], goal['value']
+                if d['type'] == 'array' and expected is not None:
+                    hit = actual is not None and len(actual) == len(expected)
+                else:
+                    hit = check_value(actual, d, name) == check_value(expected, d, name)
             else:
                 hit = activated(goal, trace)
             if hit:
@@ -230,7 +443,7 @@ def derive(spec, cases=None, envs=()):
     pool = domains(spec)
     base = {k: vs[0] for k, vs in pool.items()}
     obligations, reviews = [], []
-    for probe, values in schema_probes(spec['inputs'], base):
+    for probe, values in schema_probes(spec['inputs'], base, spec['version']):
         error = evaluate(spec, values)[0]['error']
         obligations.append({'id': 'input_invalid:' + probe, 'kind': 'input_invalid', 'probe': probe,
                             'inputs': values, 'expected_kind': 'error', 'expected_error_hint': error})
@@ -270,12 +483,27 @@ def derive(spec, cases=None, envs=()):
     return result
 
 
-def random_value(d, rng, scale=100):
+def random_value(d, rng, scale=100, scale_ticks=0, spec_strings=(), edges=()):
+    if d.get('nullable') and rng.randrange(2) == 0:
+        return None
+    if d['type'] == 'array':
+        lo, hi = d.get('min_items', 0), d.get('max_items', 1000)
+        value = array_value(d, rng.randint(lo, hi), rng, scale_ticks, spec_strings, edges)
+        if len(value) < lo and d.get('nullable'):
+            return None
+        require(len(value) >= lo, 'Too few distinct items')
+        return value
     if 'enum' in d:
         return rng.choice(d['enum'])
+    if d['type'] in ('decimal', 'date'):
+        if d['type'] == 'decimal':
+            return wire(rng.randint(*decimal_limits(d, rng, scale_ticks)), d)
+        return wire(rng.randint(*limits(d)), d)
     if d['type'] == 'boolean':
         return rng.choice([True, False])
     if d['type'] == 'string':
+        if spec_strings and rng.random() < .5:
+            return rng.choice(spec_strings)
         return ''.join(rng.choices('abcXYZ09 한字', k=rng.randrange(17)))
     span = min(max(100, int(scale) * 2), 10**9)
     low_full = d.get('minimum', min(-span, d.get('maximum', 0) - span))
@@ -316,9 +544,61 @@ def samples(spec, count, seed, include_invalid=False):
         k: max((abs(n) for n in pool[k] if type(n) is int), default=100)
         for k, d in spec['inputs'].items() if d['type'] == 'integer'
     }
+    numbers, texts, _ = constants(spec)
+    offsets = date_offsets(numbers)
+    inputs = sorted(spec['inputs'].items())
+    dates = [k for k, d in inputs if d['type'] == 'date']
+    decimals = [d.get('items', d) for _, d in inputs if d.get('items', d)['type'] == 'decimal']
+    scale_ticks = 0
+    for d in decimals:
+        plain = {'type': 'decimal', 'scale': d['scale']}
+        seeds = [d[k] for k in ('minimum', 'maximum') if k in d] + list(d.get('enum', [])) + texts
+        scale_ticks = max([scale_ticks] + [abs(ticks(v, d)) for v in seeds if valid(v, plain)])
+    edges = {}
+    for k, d in inputs:
+        if d['type'] == 'array' and d['items']['type'] == 'decimal':
+            item = d['items']
+            edges[k] = [v for x in texts if valid(x, item) for delta in (0, -1, 1)
+                        if valid(v := wire(ticks(x, item) + delta, item), item)]
+    # Keep sum thresholds observable even when the base multiplier is zero.
+    boundary = dict(base)
+    for k, d in inputs:
+        if d['type'] == 'decimal':
+            boundary[k] = next((v for v in pool[k] if v is not None and ticks(v, d) > 0), base[k])
+    if dates:
+        anchor = base[dates[0]]
+        for k in dates[1:]:
+            if valid(anchor, spec['inputs'][k]):
+                boundary[k] = anchor
+    for k, values in edges.items():
+        for value in dict.fromkeys(values):
+            arr = array_value(spec['inputs'][k], max(1, spec['inputs'][k].get('min_items', 0)))
+            if arr:
+                arr[0] = value
+                probe = {**boundary, k: arr}
+                key = json.dumps(probe, sort_keys=True)
+                if valid(arr, spec['inputs'][k]) and key not in seen:
+                    seen.add(key)
+                    yield probe
     rng = random.Random(seed)
     for _ in range(count):
-        yield {k: random_value(d, rng, scales.get(k, 100)) for k, d in sorted(spec['inputs'].items())}
+        row = {k: random_value(d, rng, scales.get(k, 100), scale_ticks, texts, edges.get(k, ()))
+               for k, d in inputs}
+        if len(dates) >= 2 and rng.random() < .6:
+            active = [k for k in dates if row[k] is not None]
+            if active:
+                start = date.fromisoformat(row[active[0]]).toordinal()
+                for k in active[1:]:
+                    shift = rng.choice(offsets) if rng.random() < .8 else rng.randint(0, max(offsets))
+                    d = spec['inputs'][k]
+                    for pos in (start + shift, start - shift):
+                        if 1 <= pos <= date.max.toordinal() and valid(wire(pos, d), d):
+                            row[k] = wire(pos, d)
+                            break
+        yield row
+        if include_invalid and spec['version'] == 2 and row:
+            key = rng.choice(sorted(row))
+            yield {**row, key: invalid_random_value(spec['inputs'][key], rng)}
 
 
 def diff_test(root, spec, argv, count, seed, timeout, include_invalid=False):

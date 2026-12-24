@@ -1,4 +1,4 @@
-# Executable specifications (sdd-ir/1)
+# Executable specifications (sdd-ir/1 and sdd-ir/2)
 
 Use structured sources for managed service rules. When adopting existing materials, transfer their needed meanings, rules, reasons and evidence into explicit owners and verify the transfer before retiring the old authority. Read authoritative JSON for rules; generated Markdown is a human projection, including approval previews. Existing executable domain contracts may be linked without rewriting their semantics.
 
@@ -13,9 +13,9 @@ Use structured sources for managed service rules. When adopting existing materia
 
 ## Language and semantics
 
-The root has `version: 1`, `id` (kebab-case), `title`, `inputs` (object), `rules` (nonempty array) and optional `knowledge`. Unknown fields and operators are errors. Source JSON, independent cases and CLI input records reject duplicate keys and non-finite JSON constants. Expressions cannot execute Python or access files, databases or network services.
+The root has `version: 1` or `version: 2`, `id` (kebab-case), `title`, `inputs` (object), `rules` (nonempty array) and optional `knowledge`. Unknown fields and operators are errors. Source JSON, independent cases and CLI input records reject duplicate keys and non-finite JSON constants. Expressions cannot execute Python or access files, databases or network services.
 
-Input names use `[A-Za-z][A-Za-z0-9_]*`. Every declared input is required; extra inputs are errors. A descriptor has `type` (`integer`, `boolean`, `string`) and optional `description`, `enum`; integers also support `minimum`, `maximum`, `unit`. Booleans are not integers. Floats, nulls, missing values, collections and implicit conversions are unsupported in version 1. Bounds are inclusive. String enums compare exactly; units have no automatic conversion.
+Input names use `[A-Za-z][A-Za-z0-9_]*`. Every declared input is required; extra inputs are errors. A version 1 descriptor has `type` (`integer`, `boolean`, `string`) and optional `description`, `enum`; integers also support `minimum`, `maximum`, `unit`. Booleans are not integers. Floats, nulls, missing values, collections and implicit conversions are unsupported in version 1. Bounds are inclusive. String enums compare exactly; units have no automatic conversion.
 
 Expressions:
 
@@ -27,7 +27,7 @@ Expressions:
 | `{"rule": "fee"}` | Executable rule result; direct dependency must be declared |
 | `{"op": "...", "args": [...]}` | Typed operator application |
 
-Supported binary operators: `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `add`, `subtract`, `multiply`, `floor_divide`, `and`, `or`. Unary: `not`. Ternary: `if` with condition/then/else. `and`/`or`/`if` short-circuit. Ordered comparisons require integers; comparisons and addition/subtraction require identical types/units. Multiplication permits at most one unit-bearing operand. Division by a unitless value preserves the numerator's unit; division of identical units yields a unitless integer. Other unit combinations fail validation. `floor_divide` rounds toward negative infinity; zero divisor raises a ValueError. No unspecified rounding is inferred.
+Version 1 binary operators include `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `add`, `subtract`, `multiply`, `floor_divide`, `and`, `or`. Unary: `not`. Ternary: `if` with condition/then/else. `and`/`or`/`if` short-circuit. Ordered comparisons require integers; comparisons and addition/subtraction require identical types/units. Multiplication permits at most one unit-bearing operand. Division by a unitless value preserves the numerator's unit; division of identical units yields a unitless integer. Other unit combinations fail validation. `floor_divide` rounds toward negative infinity; zero divisor raises a ValueError. No unspecified rounding is inferred.
 
 Rules have distinct stable `id`, `title`, `kind`, `depends_on`; optional `description`, `source_refs` and `concept_refs` provide explanation/provenance, not extra executable conditions. Dependencies are topologically ordered with stable ID tie-breaking. Unknown references/cycles fail. `depends_on` may express inspected dependencies beyond direct expression references; neither a missing graph edge nor successful evaluation proves full impact coverage.
 
@@ -39,6 +39,45 @@ Rules have distinct stable `id`, `title`, `kind`, `depends_on`; optional `descri
 | `review` | `description`: unsupported or manually inspected requirement. No executable result. It appears in generated Markdown and `review_required`; it prevents a fully mechanically verified result. Do not hide unsupported requirements in descriptive fields. |
 
 `validate` checks syntax/types/references. It does not prove decision-table coverage, global non-overlap, satisfiability, or the completeness of requirements. Unique-hit violations are checked for actual evaluated inputs. `cases` checks all declared executable results on each normal case, not all branches or all inputs.
+
+### sdd-ir/2
+
+Set the root `version` to the integer `2` to enable the following extensions. Version 1 rejects these forms, including `nullable: false`. All input keys remain required. Inputs and decision outputs accept an optional boolean `nullable` (default `false`). Transition state and event reference non-null string enums and the transition output remains a string enum.
+
+| Form | Constraints and wire format |
+|---|---|
+| `null` | JSON null literal. Use `is_null(x)` to produce a non-null boolean. |
+| `{"decimal":"12.50","scale":2,"unit":"USD"}` | Descriptor `{"type":"decimal","scale":2,"unit":"USD"}`. Scale is an integer from 0 through 6. Unit is optional. Use plain decimal strings with optional minus, no leading zeros except zero itself, and at most scale fractional digits. Results have exactly scale digits after the point at positive scale. Negative zero becomes zero. |
+| `{"date":"2024-02-29"}` | Descriptor `{"type":"date"}`. Use a valid Gregorian date in exact `YYYY-MM-DD` form without time or offset. |
+| `{"array":[1,2],"items":{"type":"integer"}}` | Descriptor `{"type":"array","items":{"type":"integer"}}`. Optional inclusive `min_items` and `max_items` default to 0 and 1000, with 1000 as the hard limit. Boolean `unique_items` defaults to false. Items are non-null scalars with their own constraints. No nested arrays, objects, lambdas or general loops. |
+
+Decimal and date descriptors accept inclusive `minimum`, `maximum` and nonempty `enum` in their wire format. All descriptors allow `description`. Decimal equality and uniqueness use numeric values. Adapter results must match canonical formatting, array order and element types exactly.
+
+- `eq` and `ne` allow null. Non-null types must match, including unit, scale and array element type. `coalesce(x, fallback)` requires nullable x and evaluates the matching fallback only for null. Its nullability follows the fallback. The two result branches of `if` accept matching types or a null literal and propagate either branch's nullability. Only nullable decision outputs may receive nullable results in `then` or `otherwise`. All other operators, assertions and conditions require statically non-null operands.
+- Ordered comparisons support matching integers, decimals and dates. Decimal `add` and `subtract` require equal scale and unit. `multiply` also accepts a decimal and an integer in either order. Multiplication permits at most one unit.
+- `multiply_decimal(a,b,mode)` and `divide_decimal(a,b,mode)` take two decimals and a literal string from `HALF_UP`, `HALF_EVEN`, `DOWN` (toward zero) or `UP` (away from zero). Round once to the first operand's scale. A unitless divisor preserves the numerator unit. Equal units cancel. Other division units fail validation. Zero raises `divide_decimal by zero`.
+- `days_between(start,end)` returns signed unitless days. `add_days(date,n)` shifts by a unitless integer.
+- `len(a)` returns a unitless integer. `contains(a,x)` tests one matching scalar. `any_in(a,b)` and `all_in(a,b)` check membership of the first array's elements in the second. For an empty first array they return false and true respectively. `sum(a)` preserves integer or decimal unit and scale, including zero for empty arrays. `min_of(a)` and `max_of(a)` also accept dates and raise `min_of on empty array` or `max_of on empty array` on empty input. Aggregates make linear passes over bounded arrays.
+
+This decision returns `"0.00"` for null or empty input and `"3.50"` for `{"prices":["1","2.5"]}`.
+
+```json
+{
+  "version": 2, "id": "invoice", "title": "Invoice",
+  "inputs": {
+    "prices": {"type": "array", "items": {"type": "decimal", "scale": 2}, "nullable": true}
+  },
+  "rules": [{
+    "id": "total", "kind": "decision", "title": "Total", "depends_on": [],
+    "output": {"type": "decimal", "scale": 2}, "hit_policy": "first", "cases": [],
+    "otherwise": {"op": "sum", "args": [
+      {"op": "coalesce", "args": [
+        {"input": "prices"}, {"array": [], "items": {"type": "decimal", "scale": 2}}
+      ]}
+    ]}
+  }]
+}
+```
 
 ## Commands
 

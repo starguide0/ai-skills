@@ -35,6 +35,20 @@ def changed_files(root, cfg, base, trust):
     return {p: write_guard.classify(root, cfg, p, precomputed=index)[0] for p in paths}
 
 
+def generated_freshness(root, cfg, base):
+    """Only allow first-time creation of the exact workflow-generated file."""
+    name = '.sdd/freshness.json'
+    ref = sdd.git(root, 'rev-parse', '--verify', '--end-of-options', base + '^{commit}').decode().strip()
+    ancestor = sdd.git(root, 'merge-base', ref, 'HEAD').decode().strip()
+    if sdd.git(root, 'ls-tree', ancestor, '--', name):
+        return False
+    if not sdd.git(root, 'ls-tree', 'HEAD', '--', name).startswith(b'100644 blob '):
+        return False
+    expected = {'version': 1, 'roots': [d['path'] for d in cfg['documents']]}
+    raw = sdd.git(root, 'show', 'HEAD:' + name).replace(b'\r\n', b'\n')
+    return raw == json.dumps(expected, ensure_ascii=False, indent=2).encode('utf-8')
+
+
 def check(args):
     root = args.root.resolve()
     trust = {key: getattr(args, key) for key in ('trust_mode', 'trust_manifest', 'baselines_dir', 'project_id')}
@@ -70,6 +84,8 @@ def check(args):
             if current and not sdd.git(root, 'diff', '--name-only', '-z', 'HEAD', '--'):
                 state = sdd.read_json(sdd.state_path(root, args.change))
                 scope = state['approval']['package']['scope']
+            if scope and '.sdd/freshness.json' in paths and generated_freshness(root, cfg, args.base_ref):
+                scope = [*scope, '.sdd/freshness.json']
             missing = [p for p, kind in paths.items() if kind != write_guard.UNMANAGED
                        and not any(fnmatch.fnmatchcase(p, pattern) for pattern in scope)]
             checks[stage] = not missing

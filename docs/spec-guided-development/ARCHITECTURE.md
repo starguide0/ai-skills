@@ -23,7 +23,7 @@ SDD는 특정 앱 언어의 코드 생성기나 테스트 프레임워크 생성
                     |                             |
   +-----------------+----------+  +---------------+------------+  +-----------+----------------+
   | ① Spec Adapters            |  | ② Verification Adapters    |  | ③ Host Hook Adapters       |
-  | - sdd-ir/1 (실행 가능 규칙) |  | - adapter_argv (전 언어)   |  | - codex_write_hook.py      |
+  | - sdd-ir/1·2 (실행 규칙)    |  | - adapter_argv (전 언어)   |  | - codex_write_hook.py      |
   | - spec_adapters.py         |  | - spec_tdd.py (DDT/차동)   |  | - antigravity_write_hook.py|
   |   (OpenAPI / SQL / .proto) |  | - spec_kdt.py (KDT 러너)   |  | - claude_write_hook.py     |
   | - knowledge_file 사이드카   |  | - checks[] + PNG A3 보호   |  | - gemini_write_hook.py     |
@@ -66,7 +66,7 @@ SDD는 **"AI가 스스로 정책을 정하고, 자기 코드를 고치고, 시�
 ```
 
 ### 핵심 불변식 6가지
-1. **단일 진실 원천(SSOT):** 서비스 규칙의 정본은 구조화 JSON(`specs/*.json`, `sdd-ir/1`)이며, Markdown(`docs/*.md`)은 사람이 읽는 파생 산출물일 뿐 규칙 입력이 아니다.
+1. **단일 진실 원천(SSOT):** 서비스 규칙의 정본은 구조화 JSON(`specs/*.json`, `sdd-ir/1·2`)이며, Markdown(`docs/*.md`)은 사람이 읽는 파생 산출물일 뿐 규칙 입력이 아니다.
 2. **읽기 전용 AI / 쓰기 독점 Python:** 모든 AI 워커는 읽기 전용 JSON 수정안만 반환하고, 실제 디스크 반영은 Python 컨트롤러가 해시·경로·구문을 검증한 뒤 수행한다.
 3. **해시·스냅샷 전 구간 바인딩:** 제안, 승인, 설치, 구현, 검사, 독립 리뷰, 완료의 모든 경계에서 프로젝트 스냅샷과 승인 바인딩 해시를 재검증한다. 중간에 파일이 바뀌면 즉시 무효화된다.
 4. **디스크 불신 원칙 (A1):** `user-baseline` 또는 `external-manifest`가 활성화된 프로젝트에서는 디스크의 스펙/설정 파일 자체를 승인된 원본으로 믿지 않고, 프로젝트 외부 기준선과 대조한다.
@@ -151,6 +151,12 @@ SDD는 **"AI가 스스로 정책을 정하고, 자기 코드를 고치고, 시�
 | `completing` | Python (`sdd.py complete`) | `.sdd/runtime/<id>.json` 종결 | 최종 스냅샷·승인 바인딩·보호 입력 해시·정책 지문 영구 봉인 |
 
 ---
+
+### 대형 파일 처리와 Windows 검사 명령
+
+- `workflow_worker.py`와 `pipeline.py`가 구현·수리의 편집 스키마를 공유한다. `edits[].hunks`는 기존 파일에만 적용한다. 입력 합계 800,000바이트와 출력 합계 2,000,000바이트를 검사하고 각 치환의 단일 일치, 최종 변경, Python 구문, 승인 범위와 원본 해시를 확인한 뒤 파일별로 원자 교체한다.
+- `codex_review.py`의 Diff-First 방식은 현재 원본 해시를 검증한 뒤 20,000자 초과 비 JSON 파일에서 이전 원문과의 차이만 전달한다. 동일한 파일은 `unchanged_from_baseline`으로 표시한다. 이전 원문이 없거나 차이가 더 크면 전체 본문을 전달한다.
+- `process_runner.py`는 Windows의 확장자 없는 명령명(예: `pnpm`)을 실행 환경의 PATH에서 찾는다. 인자 배열과 `shell=False`를 유지하고 일시 정지 상태에서 Job Object에 연결한 뒤 재개한다. 시간 초과 시 해당 작업의 하위 프로세스도 종료한다.
 
 ## 3. 5단계 통합 쓰기 가드 (`write_guard.py`) 및 호스트별 직접편집 차단 훅
 
@@ -306,7 +312,7 @@ SDD는 **"AI가 스스로 정책을 정하고, 자기 코드를 고치고, 시�
 
 ---
 
-## 8. 4층 스펙 오류 차단 체계 (`sdd-ir/1` + 감사 + 검증)
+## 8. 4층 스펙 오류 차단 체계 (`sdd-ir/1·2` + 감사 + 검증)
 
 의도적 또는 우발적 스펙 결함은 구현이나 완료에 도달하기 전 4개 층위에서 순차적으로 걸러진다.
 
@@ -338,7 +344,7 @@ SDD는 **"AI가 스스로 정책을 정하고, 자기 코드를 고치고, 시�
 ```text
 <managed-project>/
 |-- specs/
-|   `-- booking.json               # [정본] sdd-ir/1 구조화 규칙 + 지식 + 근거
+|   `-- booking.json               # [정본] sdd-ir/1·2 구조화 규칙 + 지식 + 근거
 |-- docs/
 |   `-- booking.md                 # [파생] 사람용 생성 Markdown (규칙 입력 아님)
 |-- src/
@@ -375,7 +381,7 @@ SDD는 **"AI가 스스로 정책을 정하고, 자기 코드를 고치고, 시�
 | `sdd.py` | 설정/인벤토리/영향 분석, `prepare`·`record-approval`·`verify`·`request-review`·`record-review`·`complete` |
 | `write_guard.py` | 5단계 통합 경로 분류 및 심볼릭 링크·대소문자·경로 탈출 차단 |
 | `trust_baseline.py` | 외부/사용자 기준선 검증(`verify`), 초기화(`init --confirm`), 명시적 승격(`promote`) |
-| `spec_ir.py` · `spec_artifacts.py` · `spec_changes.py` | `sdd-ir/1` 문법·타입·단위 검사, Markdown 생성, 보존 기준 대비 구조 델타 계산 |
+| `spec_ir.py` · `spec_artifacts.py` · `spec_changes.py` | `sdd-ir/1·2` 문법·타입·단위 검사, Markdown 생성, 보존 기준 대비 구조 델타 계산 |
 | `spec_integration.py` · `spec_content.py` | 구조화 문서 설치, A3 보호 검증 입력 집계·설치, 내용 중복·참조 감사 |
 | `pipeline.py` · `codex_review.py` | 구현/수리 배치 검증·원자 교체, 독립 읽기 전용 리뷰 디스패치 |
 | `workflow_worker.py` · `workflow_chat.py` | 엄격 JSON Schema 기반 워커/채팅 핸드오프 계약 |

@@ -97,10 +97,26 @@ def plan_schema(cfg):
     return obj({'result':{'anyOf':[plan,decision,registration_schema(paths)]}})
 
 
+EDIT_GUIDANCE = (
+    'Use content for new files. For large existing files prefer hunks instead of content. '
+    'Each hunk has old_text and new_text; old_text must match exactly once after earlier hunks. '
+)
+
+
+def edit_variants(path, before):
+    text = {'type': 'string'}
+    fields = {'path': path, 'before_sha256': before}
+    yield obj({**fields, 'content': text})
+    if before['type'] != 'null':
+        hunk = obj({'old_text': {'type': 'string', 'minLength': 1}, 'new_text': text})
+        yield obj({**fields, 'hunks': {'type': 'array', 'items': hunk, 'minItems': 1}})
+
+
 def implementation_schema(allowed, paths):
-    edits=[obj({'path':{'type':'string','enum':[name]},
-                'before_sha256':{'type':'null'} if sha is None else {'type':'string','enum':[sha]},
-                'content':{'type':'string'}}) for name,sha in allowed.items()]
+    edits = []
+    for name, sha in allowed.items():
+        before = {'type': 'null'} if sha is None else {'type': 'string', 'enum': [sha]}
+        edits.extend(edit_variants({'type': 'string', 'enum': [name]}, before))
     implementation=obj({'status':{'type':'string','enum':['implementation']},'summary':{'type':'string'},
                         'inspected_paths':strings(paths), 'edits':{'type':'array','items':{'anyOf':edits},'minItems':1}})
     decision=obj({'status':{'type':'string','enum':['needs_decision']},'summary':{'type':'string'},
@@ -133,14 +149,14 @@ def worker_prompt(role,context):
       'link each criterion to affected documents. List exact source/test paths to implement, including new files. '
       'Generated Markdown is never a canonical candidate. Preserve prior business meanings, exceptions, reasons, '
       'evidence and references; share canonical rule definitions instead of copying them. '
-      'For implementation, submit only changed files from allowed_files, copy before_sha256 exactly, preserve '
+      + EDIT_GUIDANCE + 'For implementation, submit only changed files from allowed_files, copy before_sha256 exactly, preserve '
       'approved criteria. Never propose edits to shared_dependencies (they are read-only observed inputs); if a shared '
       'dependency must change, return needs_decision with zero edits. If all allowed files already exist and satisfy those criteria, return status verification_only, '
       'summary, inspected_paths and edits=[] instead of inventing an edit. Python will still run all checks and independent review. Preserve '
       'approved intent and tests, and list the inspected canonical paths. If new meaning is needed, return '
       'needs_decision without edits. For initial entry, build a registration proposal instead of a plan. '
       'For a necessary new owner in an existing project, registration only adds owners/checks; never alters existing definitions. '
-      'Registration candidates are path/content records containing valid sdd-ir/1 JSON text. '
+      'Registration candidates are path/content records containing valid sdd-ir/1 or sdd-ir/2 JSON text. '
       'Generated views do not replace canonical JSON. Use null for absent cases, adapter or adapter_argv. Adapters require cases. Pin source with adapter and set adapter_argv for custom execution. '
       'Owners without an adapter command or file have no application observation. Declare actual checks or later manual criteria. '
       'Never scaffold application code, adapters or tests during discovery. Inspect observations without treating them as accepted policy. '

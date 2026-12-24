@@ -1,5 +1,6 @@
 """Explicit implementation-batch review dispatcher; never called per file save."""
 import argparse
+import difflib
 import hashlib
 import json
 from pathlib import Path
@@ -11,8 +12,22 @@ import model_settings
 import workflow_policy
 
 
-def source_inputs(root, request, limit=200_000):
-    """Supply exact UTF-8 originals when the child cannot execute file-read tools."""
+def _source_diff(name, before, after):
+    """Preserve line endings and make missing final newlines visible."""
+    lines = difflib.unified_diff(before.splitlines(True), after.splitlines(True),
+                                 'a/' + name, 'b/' + name, n=20, lineterm='')
+    parts = []
+    for i, line in enumerate(lines):
+        parts.append(line)
+        if i < 2 or line.startswith('@@'):
+            parts.append('\n')
+        elif not line.endswith('\n'):
+            parts.append('\n\\ No newline at end of file\n')
+    return ''.join(parts)
+
+
+def source_inputs(root, request, limit=200_000, diff_threshold=20_000):
+    """Hash-check inputs and compact large sources against available originals."""
     root = root.resolve()
     documents = []
     total = 0
@@ -41,14 +56,34 @@ def source_inputs(root, request, limit=200_000):
             documents.append({'path': name, 'sha256': expected, 'content': None,
                               'binary': True, 'encoding': 'non-UTF-8'})
             continue
-        total += len(content)
+        row = {'path': name, 'sha256': expected, 'content': content}
+        cost = len(content)
+        if len(content) > diff_threshold and not name.lower().endswith('.json'):
+            for field in ('prior_implementation', 'test_baseline', 'prior_tests'):
+                prior = (request.get(field) or {}).get(name)
+                if not isinstance(prior, dict) or not isinstance(prior.get('content'), str):
+                    continue
+                before = prior['content']
+                meta = {'path': name, 'sha256': expected, 'char_count': len(content)}
+                if before == content:
+                    row = dict(meta, unchanged_from_baseline=True)
+                    cost = len(json.dumps(row))
+                else:
+                    diff = _source_diff(name, before, content)
+                    if diff and len(diff) < len(content):
+                        row = dict(meta, prior_sha256=prior['sha256'], diff_first=True, unified_diff=diff)
+                        cost = len(diff)
+                break
+        total += cost
         if total > limit:
             raise ValueError('Review input exceeds inline source budget; split the review scope explicitly')
-        documents.append({'path': name, 'sha256': expected, 'content': content})
+        documents.append(row)
     return documents
 
 
 SOURCE_INPUT_INSTRUCTIONS = (
+    'For diff_first, read unified_diff against the indicated prior_sha256 baseline with 20 context lines. '
+    'unchanged_from_baseline means the complete baseline text still applies. '
     'Each source row retains its original path and SHA-256. same_content_as refers to an earlier '
     'row with identical raw bytes and hash; use that body for this path too. It is not absent '
     'or omitted evidence. Inspect and cite original paths, including aliases. '

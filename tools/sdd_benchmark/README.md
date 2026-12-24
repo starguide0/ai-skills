@@ -1,5 +1,21 @@
 # SDD 누적 시나리오 측정 프로브
 
+## SDD IR v2 대형 TypeScript 프로젝트
+
+`sdd_v2_large_suite.py`는 독립 Git 저장소에서 전액 환불 기한을 6일에서 7일로 바꿉니다. Python 표준 라이브러리, Git, TypeScript를 직접 실행할 수 있는 Node.js가 필요합니다. Node.js 26에서 검증했습니다. 저장소 루트에서 실행하고 매번 `.local/sdd/` 아래의 새 디렉터리나 빈 디렉터리를 지정합니다.
+
+```powershell
+python -B tools/sdd_benchmark/sdd_v2_large_suite.py --mode deterministic --output-dir .local/sdd/runs/v2-large
+python -B tools/sdd_benchmark/sdd_v2_large_suite.py --mode live-codex --output-dir .local/sdd/runs/v2-live
+```
+
+- `deterministic`은 고정된 에이전트 응답을 사용합니다. 두 모드 모두 실제 워크플로에서 명세 승인, Red 확인과 테스트 봉인, 부분 수정, 고정 검사와 차등 검사, 리뷰, 완료와 CI를 검증합니다. 승인 응답은 벤치마크가 자동으로 제공합니다.
+- `live-codex`는 인증된 Codex CLI가 필요합니다. `--codex-bin`, PATH, Windows 기본 설치 경로 순으로 실행 파일을 찾습니다. `--model`로 모델을 지정할 수 있습니다. 각 요청은 읽기 전용으로 실행합니다. 출력 스키마 오류가 나면 `calls`에 사유를 기록하고 스키마를 프롬프트에 넣어 한 번 재시도합니다. 두 방식 모두 워크플로가 응답을 검증합니다.
+- 시드의 `tests/cases.json`은 v2 명세에 연결된 고정 사례 배열입니다. 계획·구현 입력에만 보조 모듈 네 개의 시드 기준본을 제공합니다. 리뷰는 워크플로가 수집한 기준본과 200,000자 한도를 사용합니다. 약 65KB인 `commerce.ts`의 diff와 나머지 모듈의 변경 없음 표시를 검사합니다. CI 비교용 Git 이력에는 승인 대상과 최초 생성된 `freshness.json`을 담고, 로컬 제안 자료인 `.sdd/changes/`는 제외합니다.
+- F1~F7은 복제본에서 타입과 null 오류, 반올림·태그·환불 경계 오구현, 잘못된 hunk, 과대 diff, 잘못된 Red와 봉인 테스트 수정, freshness 변조와 범위 외 변경, Windows 배치 인자 오류를 검사합니다. Windows 외 환경에서는 배치 검사 생략을 기록합니다.
+
+표준 출력의 JSON 요약과 출력 디렉터리의 `report.json`에서 정상 영역 6개와 결함 탐지 7개의 결과를 확인합니다. `used_hunks`, `implementation_bytes`, `review`, `diff`, `faults`에는 실제 응답 형식과 크기, 리뷰 전달 방식, 비교 결과와 탐지 근거가 남습니다. 전체 통과 시 종료 코드는 0이고 실패 시 1입니다. `workspace/`와 결함별 복제본은 같은 디렉터리에 남습니다.
+
 ## 범용 시나리오 실행기
 
 배포용 SDD 스킬 원본은 `skills/spec-guided-development/`에 있습니다. 이 폴더에는 Git으로 관리하는 벤치마크 코드와 시나리오·평가기 원본을 둡니다. 로컬 산출물은 저장소 루트의 `.local/sdd/` 아래에 모읍니다. `runs/`에는 실행 결과, `work/`에는 작업 자료와 증거, `tmp/`에는 SDD 전용 실행 환경을 둡니다. 실행 경로는 저장소 루트 기준입니다.

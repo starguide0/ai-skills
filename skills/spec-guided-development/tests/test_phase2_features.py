@@ -311,6 +311,23 @@ console.log(JSON.stringify({results:[{ok:true,value:{reserved:true}},
             manifest.write_text('{')
             self.assertFalse(self.cli('sdd_ci', *args, code=1)['checks']['trust'])
 
+    def test_ci_generated_freshness_only(self):
+        def snapshot(*paths):
+            sdd.git(self.root, 'add', '--', *paths)
+            sdd.git(self.root, '-c', 'user.name=Fixture', '-c', 'user.email=test@example.org',
+                    'commit', '-qm', 'fixture')
+
+        fresh = '.sdd/freshness.json'
+        self.assertFalse((self.root / fresh).exists())
+        snapshot('src/app.py', 'policy.md', '.sdd/config.json')
+        self.exercise()
+        snapshot('src/app.py', fresh)
+        args = ['check', '--base-ref', 'HEAD~1', '--change', 'local']
+        self.assertTrue(self.cli('sdd_ci', *args)['passed'])
+        self.f.put(fresh, '{"version":1,"roots":[]}')
+        snapshot(fresh)
+        self.assertFalse(self.cli('sdd_ci', *args, code=1)['checks']['base_ref'])
+
     def test_ci_head(self):
         def commit():
             sdd.git(self.root, 'add', '--', 'src/app.py', 'policy.md')
@@ -324,3 +341,72 @@ console.log(JSON.stringify({results:[{ok:true,value:{reserved:true}},
         self.f.put('policy.md', 'direct edit')
         commit()
         self.assertFalse(self.cli('sdd_ci', *args, '--change', 'local', code=1)['checks']['completion_current'])
+
+    def test_chat_review_receives_tdd_red_and_diff_test_evidence(self):
+        import workflow
+
+        self.structured()
+        self.f.config['workflow'] = {
+            'tdd_mode': 'red_green',
+            'diff_test': {'enabled': True, 'count': 2, 'seed': 7, 'include_invalid': False},
+            'limits': {'max_repairs': 0},
+        }
+        self.f.config['checks'] = [{'name': 'unit', 'argv': [sys.executable, '-B', 'tests/test_app.py']}]
+        self.f.put('src/booking_service.py', 'def can_book(seats, requested): return False\n')
+        self.f.put('tests/test_app.py', 'assert True\n')
+        self.f.save_config()
+
+        self.plan['spec_check'].update(inspected_paths=['spec.json', 'ui.md'],
+                                       references=[{'path': 'spec.json', 'pointer': '/rules/0'}])
+        self.plan.update(candidates={'spec.json': None, 'ui.md': None},
+                         implementation_paths=['src/booking_service.py', 'tests/test_app.py'])
+        self.plan['criteria'][0]['checks'] = ['sdd-ir:policy', 'unit']
+
+        w = workflow.Workflow(self.root)
+        w.start('chat-ev', 'Implement with red-green and diff-test', 'user:request')
+        captured_review_ctx = None
+        for _ in range(12):
+            state = w.advance('chat-ev')
+            if state['phase'] == 'completed':
+                break
+            self.assertEqual(state['phase'], 'awaiting_agent', state)
+            inter = state['interaction']
+            ctx = sdd.read_json(self.root / inter['context'])
+            role = inter['role']
+            if role == 'plan':
+                reply = {'result': {**self.plan, 'verification_candidates': []}}
+            elif role == 'implement':
+                authoring = ctx['phase'] == 'test_authoring'
+                if authoring:
+                    reply = {'result': {
+                        'status': 'implementation', 'summary': 'red test', 'inspected_paths': ['spec.json', 'ui.md'],
+                        'edits': [{'path': 'tests/test_app.py', 'before_sha256': sdd.digest(self.root / 'tests/test_app.py'),
+                                   'content': "import sys; sys.path.insert(0, 'src')\nimport booking_service\nassert booking_service.can_book(2, 2) is True\n"}],
+                    }}
+                else:
+                    reply = {'result': {
+                        'status': 'implementation', 'summary': 'impl', 'inspected_paths': ['spec.json', 'ui.md'],
+                        'edits': [{'path': 'src/booking_service.py', 'before_sha256': sdd.digest(self.root / 'src/booking_service.py'),
+                                   'content': 'def can_book(seats, requested): return seats >= requested\n'}],
+                    }}
+            elif role == 'review':
+                captured_review_ctx = ctx
+                req = ctx['request']
+                reply = {
+                    'version': 1, 'request_id': req['request_id'], 'snapshot': req['snapshot'],
+                    'binding': req['binding'], 'reviewer': 'test-reviewer', 'verdict': 'pass',
+                    'inspected_paths': list(req.get('evidence_files', req['inputs'])), 'findings': [],
+                    'criteria': [{'id': c['id'], 'result': 'pass', 'evidence': 'verified'} for c in req['criteria']],
+                }
+            else:
+                raise AssertionError('Unexpected role: ' + role)
+            w.submit_agent_result('chat-ev', inter['token'], reply, inter['agent'], 'test:' + role)
+
+        self.assertIsNotNone(captured_review_ctx)
+        ev = captured_review_ctx.get('workflow_verification_evidence')
+        self.assertIsInstance(ev, dict)
+        self.assertTrue(ev['tdd_red']['reports']['unit']['red_confirmed'])
+        self.assertIn('tests/test_app.py', ev['tdd_red']['seals'])
+        self.assertTrue(ev['diff_test']['results']['policy']['passed'])
+        self.assertEqual(ev['diff_test']['snapshot'], captured_review_ctx['request']['snapshot'])
+        self.assertEqual([row['phase'] for row in ev['implementation_edits']], ['test_authoring', 'implementing'])

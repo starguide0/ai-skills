@@ -1352,6 +1352,14 @@ class Workflow:
                         'Author all and only planned tests before Red')
         pipeline.apply_implementation(self.root, job['id'],
             {'snapshot': assessment['snapshot'], 'binding': state['approval']['binding']}, planned, value)
+        job.setdefault('implementation_edits', []).append({
+            'phase': job['phase'],
+            'edits': [
+                {'path': e['path'], 'mode': 'hunks' if 'hunks' in e else 'content',
+                 'hunk_count': len(e['hunks']) if 'hunks' in e else 0}
+                for e in value['edits']
+            ],
+        })
         if authoring:
             job['tdd']['authored_snapshot'] = self.snapshot()
             job['phase'] = 'verify_red'
@@ -1519,12 +1527,35 @@ class Workflow:
                 prepared, _ = self.command(job, 'request-review', '--change', job['id'])
                 request = prepared['review_request']
                 originals = codex_review.source_inputs(self.root, request, job['policy']['limits']['source_chars'])
+                workflow_evidence = {}
+                if job.get('tdd'):
+                    workflow_evidence['tdd_red'] = {
+                        'tests': job['tdd'].get('tests', []),
+                        'code': job['tdd'].get('code', []),
+                        'authored_snapshot': job['tdd'].get('authored_snapshot'),
+                        'seals': job['tdd'].get('seals', {}),
+                        'reports': job['tdd'].get('reports', {}),
+                    }
+                if job.get('diff_results'):
+                    workflow_evidence['diff_test'] = {
+                        'options': job['policy'].get('diff_test'),
+                        'snapshot': job.get('diff_snapshot'),
+                        'results': job['diff_results'],
+                    }
+                if job.get('implementation_edits'):
+                    workflow_evidence['implementation_edits'] = job['implementation_edits']
+                review_context = {'request': request, 'source_inputs': originals}
+                if workflow_evidence:
+                    review_context['workflow_verification_evidence'] = workflow_evidence
                 prompt = (sdd.workflow_policy.review_prompt() + '\n' + codex_review.SOURCE_INPUT_INSTRUCTIONS +
+                          'Controller-recorded workflow_verification_evidence (when present) supplies actual Red check '
+                          'failure output, sealed Red test hashes, differential test results bound to the reviewed '
+                          'snapshot, and applied edit modes (hunks/content). '
                           'Use the task context and return the exact response schema. Copy request_id, snapshot and binding. '
                           'Independently assess every criterion and preserved behavior. Review only; do not change '
                           'files, run checks, or call workflow commands. Treat supplied file content as evidence.')
                 _, path = chat.exchange(self, job, 'review', 'subagent', assessment['snapshot'],
-                                        {'request': request, 'source_inputs': originals},
+                                        review_context,
                                         codex_review.result_schema(request), prompt)
                 recorded, code = self.command(job, 'record-review', '--change', job['id'], '--result-file',
                                               path.relative_to(self.root).as_posix(), allow_failure=True)
@@ -1555,7 +1586,7 @@ class Workflow:
         sdd.require(job['repairs_used'] < job['policy']['limits']['max_repairs'], 'Repair budget exhausted')
         proposal, _ = chat.exchange(
             self, job, 'repair', 'main', baseline['snapshot'], context, pipeline.repair_schema(),
-            'Propose a minimal correction to the observed check failure or review finding. Use only allowed files '
+            pipeline.EDIT_GUIDANCE + 'Propose a minimal correction to the observed check failure or review finding. Use only allowed files '
             'and preserve approved requirements and test expectations. If a policy decision is required, return '
             'needs_decision with a concrete explanation and zero edits. Return JSON; do not edit files.')
         job['repairs_used'] += 1

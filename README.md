@@ -91,7 +91,7 @@ Action 봇이 감지하여 아래 3개 문서의 버전 속성을 자동으로 �
 
 - **e2e_test**: 자동화된 테스트 계획·실행·보고. UI 테스트에 필요한 브라우저 실행 환경을 선택적으로 준비합니다.
 - **refresh_architecture**: 프로젝트 아키텍처 메타데이터 자동 갱신 및 탐색
-- **spec-guided-development**: 구조화 명세(`sdd-ir/1`) 기반 승인·검증, 언어 무관 DDT(`spec_tdd.py`)·KDT(`spec_kdt.py`)·선택적 B-Lite Red→Green 게이트, OpenAPI/SQL/Protobuf 구조 diff 요약, 팀 CI 게이트(`sdd_ci.py`), 멀티 호스트 쓰기 보호 훅을 제공하는 로컬 SDD 스킬. [설치 및 사용 안내](skills/spec-guided-development/README.md)
+- **spec-guided-development**: 구조화 명세(`sdd-ir/1·2`) 기반 승인·검증, 언어 무관 DDT(`spec_tdd.py`)·KDT(`spec_kdt.py`)·선택적 B-Lite Red→Green 게이트, OpenAPI/SQL/Protobuf 구조 diff 요약, 팀 CI 게이트(`sdd_ci.py`), 대형 파일 부분 치환과 차이 중심 리뷰, Windows 명령 자동 탐색, 멀티 호스트 쓰기 보호 훅을 제공하는 로컬 SDD 스킬. [설치 및 사용 안내](skills/spec-guided-development/README.md)
 - **queen-orchestrator**: 호스트 비종속 Queen-Worker 오케스트레이션 스킬. 롤별 다중 AI 백엔드(`codex-cli`, `opencode-cli`, 로컬 Ollama/LM Studio, OpenRouter 등) 라우팅, 0-파일 정형 JSON 통신, 7일 TTL 모델 자동 동기화 및 호스트 내장 서브에이전트 자동 폴백 지원.
 - **incident**: 장애(Incident) 분석을 위한 5단계 워크플로우 및 상태 관리 스킬.
 - **analyze-skill**: 스킬 품질을 AUTO/CUSTOM 프로토콜로 체계적으로 점검하는 감사 스킬.

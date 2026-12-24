@@ -15,6 +15,7 @@ import process_runner
 import model_settings
 import trust_baseline
 import write_guard
+from workflow_worker import EDIT_GUIDANCE, edit_variants
 
 
 def _normal_key(name):
@@ -27,10 +28,7 @@ def repair_schema():
             'required': ['status', 'summary', 'edits'], 'properties': {
                 'status': {'type': 'string', 'enum': ['repair', 'needs_decision']},
                 'summary': string,
-                'edits': {'type': 'array', 'items': {
-                    'type': 'object', 'additionalProperties': False,
-                    'required': ['path', 'before_sha256', 'content'],
-                    'properties': {'path': string, 'before_sha256': string, 'content': string}}}}}
+                'edits': {'type': 'array', 'items': {'anyOf': list(edit_variants(string, string))}}}}
 
 
 def load_context(root, change):
@@ -72,7 +70,7 @@ def propose_repair(args, context, runner=None):
         schema, response = folder / 'schema.json', folder / 'response.json'
         schema.write_text(json.dumps(repair_schema()), encoding='utf-8')
         prompt = ('You are the repair agent for an approved implementation batch. '
-                  'Return exact UTF-8 file replacements, not a patch or shell commands. '
+                  + EDIT_GUIDANCE + 'Return UTF-8 edits without shell commands. '
                   'Use only allowed_files and copy each before_sha256 exactly. '
                   'Fix the supplied concrete check failures or reviewer findings and preserve all approved requirements. '
                   'Do not edit service specifications, approval records or SDD configuration. '
@@ -117,13 +115,37 @@ def implementation_context(root, change, paths):
     return state, assessment, allowed
 
 
+def _lf(text):
+    return text.replace('\r\n', '\n').replace('\r', '\n')
+
+
+def _apply_hunks(path, hunks):
+    raw = path.read_bytes()
+    text = raw.decode('utf-8-sig')
+    newline = '\r\n' if text.count('\r\n') * 2 > text.count('\n') else '\n'
+    original = current = _lf(text)
+    for hunk in hunks:
+        sdd.require(isinstance(hunk, dict) and set(hunk) == {'old_text', 'new_text'}
+                    and all(isinstance(v, str) for v in hunk.values()), 'Invalid hunk')
+        old, new = _lf(hunk['old_text']), _lf(hunk['new_text'])
+        sdd.require(old and old != new, 'Empty or no-op hunk')
+        matches = current.count(old)
+        sdd.require(matches, 'Hunk text not found')
+        sdd.require(matches == 1, 'Ambiguous hunk')
+        current = current.replace(old, new, 1)
+    sdd.require(current != original, 'Hunks produced a no-op replacement')
+    encoding = 'utf-8-sig' if raw.startswith(b'\xef\xbb\xbf') else 'utf-8'
+    return current.replace('\n', newline).encode(encoding)
+
+
 def _apply_batch(root, baseline, allowed, proposal, label, status, reload_context):
     sdd.require(isinstance(proposal,dict) and proposal.get('status')==status, 'No '+label+' proposal')
     edits = proposal.get('edits')
     sdd.require(isinstance(edits,list) and edits, label+' returned no changes')
-    validated, seen_resolved, total = [], set(), 0
+    validated, seen_resolved, total, output = [], set(), 0, 0
     for edit in edits:
-        sdd.require(isinstance(edit,dict) and set(edit)=={'path','before_sha256','content'},'Invalid '+label+' edit')
+        sdd.require(isinstance(edit,dict) and set(edit) in (
+            {'path','before_sha256','content'}, {'path','before_sha256','hunks'}),'Invalid '+label+' edit')
         name=edit.get('path')
         sdd.require(isinstance(name,str) and name in allowed,label+' path is not approved source/test input')
         sdd.require(not (root / name).is_symlink(), label+' path cannot be a symlink')
@@ -133,14 +155,26 @@ def _apply_batch(root, baseline, allowed, proposal, label, status, reload_contex
         sdd.require(resolved_key not in seen_resolved, 'Duplicate or aliased '+label+' path')
         seen_resolved.add(resolved_key)
         sdd.require(edit.get('before_sha256')==allowed[name],label+' does not match original file version')
-        content=edit.get('content');sdd.require(isinstance(content,str),label+' content must be text')
-        data=content.encode('utf-8');total+=len(data)
-        sdd.require(total<=800_000,label+' exceeds replacement budget')
-        current=sdd.digest(path) if path.is_file() else None
-        sdd.require(current==allowed[name] and not path.is_dir(),label+' input changed')
-        if path.is_file():
-            sdd.require(path.read_text(encoding='utf-8-sig')!=content.replace('\r\n','\n').replace('\r','\n'),
-                        label+' contains a no-op replacement')
+        current = sdd.digest(path) if path.is_file() else None
+        sdd.require(current == allowed[name] and not path.is_dir(), label+' input changed')
+        if 'hunks' in edit:
+            hunks = edit['hunks']
+            sdd.require(current is not None and isinstance(hunks, list) and hunks,
+                        'Hunks require an existing file and a nonempty array')
+            total += len(json.dumps(hunks, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+            sdd.require(total <= 800_000, label+' exceeds replacement budget')
+            data = _apply_hunks(path, hunks)
+        else:
+            content = edit['content']
+            sdd.require(isinstance(content, str), label+' content must be text')
+            data = content.encode('utf-8')
+            total += len(data)
+            sdd.require(total <= 800_000, label+' exceeds replacement budget')
+            if path.is_file():
+                sdd.require(path.read_text(encoding='utf-8-sig') != _lf(content),
+                            label+' contains a no-op replacement')
+        output += len(data)
+        sdd.require(output <= 2_000_000, label+' exceeds output budget')
         if path.suffix.lower()=='.py':
             try:compile(data,name,'exec',dont_inherit=True)
             except (SyntaxError,ValueError,UnicodeError) as exc:

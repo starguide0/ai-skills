@@ -15,7 +15,7 @@
   +----------+-----------------------+-----------------------+-----------+
              |                       |                       |
     [① 스펙 어댑터]          [② 실행·검증 어댑터]      [③ 호스트 훅 어댑터]
-    sdd-ir/1, OpenAPI,       spec_tdd / spec_kdt /     Codex, Antigravity,
+    sdd-ir/1·2, OpenAPI,     spec_tdd / spec_kdt /     Codex, Antigravity,
     SQL, Protobuf            adapter_argv (전 언어)    Claude, Gemini
   ========================================================================
        │  단일/모노레포 · 정책 변경 주기 ≈ 앱 배포 주기 · 개발팀 중심이면
@@ -65,7 +65,7 @@
 ### 트랙 3. Runtime Policy Track · GoRules JDM
 
 ```text
-  sdd-ir/1 정본 ──(경계값·고정사례·차동 검증 통과)──> GoRules JDM 번들 (rule_version + spec_sha256)
+  sdd-ir/1·2 정본 ──(경계값·고정사례·차동 검증 통과)──> GoRules JDM 번들 (rule_version + spec_sha256)
                                                           │ (별도 CI/CD 승인 후 배포)
                                                           ▼
                                                  내장 엔진 / 결정 서비스 (순수 판단만 반환)

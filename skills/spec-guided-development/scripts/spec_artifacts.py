@@ -24,7 +24,7 @@ def human(value):
 
 
 def expression_text(expr):
-    if type(expr) in (bool, int, str):
+    if expr is None or type(expr) in (bool, int, str) or spec_ir.literal(expr):
         return json.dumps(expr, ensure_ascii=False)
     if 'input' in expr:
         return '입력.' + expr['input']
@@ -39,13 +39,13 @@ def expression_text(expr):
         return '(' + (' ' + symbols[op] + ' ').join(args) + ')'
     if op == 'if':
         return '(' + args[0] + '이면 ' + args[1] + ', 아니면 ' + args[2] + ')'
-    return {'not': '아님', 'floor_divide': '나눗셈 후 내림'}[op] + '(' + ', '.join(args) + ')'
+    return {'not': '아님', 'floor_divide': '나눗셈 후 내림'}.get(op, op) + '(' + ', '.join(args) + ')'
 
 
 def markdown_source(spec, ordered):
     lines = ['# ' + human(spec['title']), '',
              '사람이 확인하는 생성 명세서입니다. 규칙 변경은 기준 JSON 명세에 반영한 뒤 다시 생성합니다.', '',
-             '- 명세 버전: `' + spec_ir.LANGUAGE + '`', '- 명세 ID: `' + spec['id'] + '`',
+             '- 명세 버전: `' + spec_ir.language_for(spec) + '`', '- 명세 ID: `' + spec['id'] + '`',
              '- 명세 SHA-256: `' + spec_ir.spec_hash(spec) + '`',
              '- 변환기 SHA-256: `' + tool_hash() + '`', '', '## 입력', '',
              '| 이름 | 타입·제약 |', '|---|---|']
@@ -146,13 +146,21 @@ def check(root, spec, markdown):
     return [] if path.is_file() and path.read_bytes() == expected else [markdown]
 
 
+def same_result(left, right):
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, list):
+        return len(left) == len(right) and all(same_result(a, b) for a, b in zip(left, right))
+    return left == right
+
+
 def compare(spec, inputs, actual):
     expected = spec_ir.evaluate(spec, inputs)
     require(isinstance(actual, dict), 'Observed results must be an object')
     differences = []
     for key in sorted(set(expected['results']) | set(actual)):
         left, right = expected['results'].get(key), actual.get(key)
-        if (key not in expected['results'] or key not in actual or type(left) is not type(right) or left != right):
+        if (key not in expected['results'] or key not in actual or not same_result(left, right)):
             differences.append({'rule': key, 'expected': left, 'actual': right,
                                 'missing': key not in actual, 'unexpected': key not in expected['results']})
     return {'passed': not differences, 'mechanically_complete': not differences and not expected['unverified'],
