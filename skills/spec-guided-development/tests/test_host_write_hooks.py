@@ -302,6 +302,53 @@ class HostWriteHooksTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Existing SDD hook differs'):
             gemini_write_hook.registration_target(self.root)
 
+    def test_workflow_setup_host_installs_and_verifies_all_hosts(self):
+        import codex_write_hook
+        import workflow
+        import write_guard
+
+        expected_hooks = {
+            'codex': (codex_write_hook.HOOK_PATH, 'codex_write_hook.py', 'review_and_trust_codex_hook'),
+            'antigravity': (antigravity_write_hook.HOOK_PATH, 'antigravity_write_hook.py', 'review_and_verify_host_hook'),
+            'claude': (claude_write_hook.HOOK_PATH, 'claude_write_hook.py', 'review_and_verify_host_hook'),
+            'gemini': (gemini_write_hook.HOOK_PATH, 'gemini_write_hook.py', 'review_and_verify_host_hook'),
+        }
+
+        cfg = sdd.config(self.root)
+        for hook_path, _marker, _next_action in expected_hooks.values():
+            category, _rel = write_guard.classify(self.root, cfg, hook_path)
+            self.assertEqual(category, write_guard.CANONICAL_OR_CONTROL, hook_path)
+
+        engine = workflow.Workflow(self.root)
+        with self.assertRaisesRegex(ValueError, 'Conflicting --setup-codex and --setup-host'):
+            engine.start('setup-conflict', 'Set up SDD', 'user:setup', setup_codex=True, setup_host='claude')
+
+        for host, (hook_path, marker, expected_next) in expected_hooks.items():
+            with self.subTest(host=host):
+                change_id = 'setup-' + host
+                pending = engine.start(change_id, f'Set up SDD for {host}', 'user:setup', setup_host=host)
+                self.assertEqual(pending['phase'], 'awaiting_registration')
+                preview = json.loads((self.root / pending['interaction']['preview']).read_text(encoding='utf-8'))
+                self.assertEqual(preview['host_hook']['host'], host)
+                self.assertEqual(preview['host_hook']['path'], hook_path)
+                self.assertIn(marker, json.dumps(preview['host_hook']['configuration']))
+                if host == 'codex':
+                    self.assertEqual(preview['codex_hook']['path'], hook_path)
+                else:
+                    self.assertNotIn('codex_hook', preview)
+
+                engine.approve(change_id, pending['interaction']['token'], 'user:approve', [])
+                done = engine.advance(change_id)
+                self.assertEqual(done['phase'], 'setup_complete')
+                status = engine.status(change_id)
+                self.assertEqual(status['setup_host'], host)
+                self.assertEqual(status['host_hook_path'], hook_path)
+                self.assertTrue(status['host_hook_configured'])
+                self.assertEqual(status['next_action'], expected_next)
+                if host == 'codex':
+                    self.assertTrue(status['codex_hook_configured'])
+                self.assertTrue((self.root / hook_path).is_file())
+
 
 if __name__ == '__main__':
     unittest.main()

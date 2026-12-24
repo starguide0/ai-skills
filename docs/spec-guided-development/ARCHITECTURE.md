@@ -1,11 +1,37 @@
-# SDD(Spec-Guided Development) 동작 메커니즘 및 원리 상세 가이드
+# SDD(Spec-Guided Development) 아키텍처 및 동작 원리 가이드
 
-이 문서는 `skills/spec-guided-development/`의 **전체 동작 메커니즘, 내부 제어 원리, 보안·무결성 경계, 상태 전이, 파일 구조**를 시각적으로 정리한 기준 문서다. (P0-Alpha 및 B-Alpha 거버넌스 반영 완료 기준)
+이 문서는 `skills/spec-guided-development/`의 **커널 + 3축 어댑터 아키텍처, 내부 제어 원리, 보안·무결성 경계, 상태 전이, 모듈 구조**를 정리한 기준 문서다.
 
-> **관련 설계 문서:**
-> - Track A 거버넌스 설계: [P0-ALPHA-GOVERNANCE-2026-12-18.md](P0-ALPHA-GOVERNANCE-2026-12-18.md)
-> - Track B 거버넌스 설계: [B-ALPHA-GOVERNANCE-2026-12-18.md](B-ALPHA-GOVERNANCE-2026-12-18.md)
-> - 벤치마크 분리 경계: [BENCHMARK-SEPARATION-2026-11-19.md](BENCHMARK-SEPARATION-2026-11-19.md)
+> **관련 문서:**
+> - 사용자 가이드: [README.md](../../skills/spec-guided-development/README.md)
+> - 향후 확장 로드맵: [ROADMAP.md](ROADMAP.md)
+> - 거버넌스·벤치마크 이력 기록: [P0-ALPHA-GOVERNANCE-2026-12-18.md](P0-ALPHA-GOVERNANCE-2026-12-18.md) · [B-ALPHA-GOVERNANCE-2026-12-18.md](B-ALPHA-GOVERNANCE-2026-12-18.md) · [BENCHMARK-SEPARATION-2026-11-19.md](BENCHMARK-SEPARATION-2026-11-19.md)
+
+---
+
+## 0. 전체 구조: 얇은 거버넌스 커널 + 3축 플러거블 어댑터
+
+SDD는 특정 앱 언어의 코드 생성기나 테스트 프레임워크 생성기를 커널에 넣지 않는다. **언어·호스트 중립적인 거버넌스 커널**이 무결성·승인·쓰기 차단·리뷰를 통제하고, 스펙 형식·검증 실행·호스트 연동은 **3축 어댑터**로 분리한다.
+
+```text
++-----------------------------------------------------------------------------+
+|  [Governance Kernel]  sdd.py · workflow.py · workflow_graph.py              |
+|                       write_guard.py · trust_baseline.py · sdd_ci.py        |
+|  - 정본 해시/스냅샷 바인딩 · 지식/근거 추적 · HITL 승인 · 5분류 쓰기 차단    |
+|  - A1(외부 기준선) · A2(결정 잠금) · A3(검증 자산 보호) · 독립 리뷰 · CI    |
++-------------------+-----------------------------+---------------------------+
+                    |                             |
+  +-----------------+----------+  +---------------+------------+  +-----------+----------------+
+  | ① Spec Adapters            |  | ② Verification Adapters    |  | ③ Host Hook Adapters       |
+  | - sdd-ir/1 (실행 가능 규칙) |  | - adapter_argv (전 언어)   |  | - codex_write_hook.py      |
+  | - spec_adapters.py         |  | - spec_tdd.py (DDT/차동)   |  | - antigravity_write_hook.py|
+  |   (OpenAPI / SQL / .proto) |  | - spec_kdt.py (KDT 러너)   |  | - claude_write_hook.py     |
+  | - knowledge_file 사이드카   |  | - checks[] + PNG A3 보호   |  | - gemini_write_hook.py     |
+  +----------------------------+  +----------------------------+  +----------------------------+
+```
+
+- **단일 파생 뷰 원칙:** 정본 `specs/*.json`에서는 사람용 `docs/*.md`만 파생 생성한다. 비즈니스 로직과 테스트 코드는 각 애플리케이션의 네이티브 언어(C/C++/Rust/Go/TypeScript/JavaScript/Python 등)로 구현하고, 표준 입출력 JSON 계약(`adapter_argv`, `spec_kdt.py`)으로 검증한다.
+- **오프라인 로컬 완결:** 표준 라이브러리(선택적으로 LangGraph 체크포인트)만으로 로컬 개발과 팀 CI(`sdd_ci.py`)까지 완결된다. 중앙 허브·MSA 연합 인덱스·런타임 정책 엔진은 [ROADMAP.md](ROADMAP.md)의 선택 확장 트랙으로 분리한다.
 
 ---
 
@@ -353,7 +379,9 @@ SDD는 **"AI가 스스로 정책을 정하고, 자기 코드를 고치고, 시�
 | `spec_integration.py` · `spec_content.py` | 구조화 문서 설치, A3 보호 검증 입력 집계·설치, 내용 중복·참조 감사 |
 | `pipeline.py` · `codex_review.py` | 구현/수리 배치 검증·원자 교체, 독립 읽기 전용 리뷰 디스패치 |
 | `workflow_worker.py` · `workflow_chat.py` | 엄격 JSON Schema 기반 워커/채팅 핸드오프 계약 |
-| `codex_write_hook.py` · `hooks.py` · `freshness.py` | Codex 직접패치 차단 훅, 최신성 스캔·발행·읽음 영수증 |
+| `host_write_hook.py` · `{codex,antigravity,claude,gemini}_write_hook.py` | 4개 호스트 직접편집 차단 어댑터(`--setup-host` 자동 설치 지원) |
+| `spec_tdd.py` · `spec_kdt.py` · `spec_adapters.py` | 언어 무관 DDT/차동·KDT 시나리오·OpenAPI/SQL/Protobuf 구조 diff 요약 |
+| `sdd_ci.py` · `hooks.py` · `freshness.py` | 팀 CI 게이트, 최신성 스캔·발행·읽음 영수증 |
 
 > **운영 주의사항 (Python 검사 설정):** `.sdd/config.json`에 Python 검사 명령을 등록할 때는 `verify --run` 도중 `__pycache__/*.pyc`가 생성되어 `files_unchanged_during_checks=false`로 차단되지 않도록 `["python", "-B", ...]` 옵션을 사용하거나 `.gitignore`에 `__pycache__/`를 포함해야 한다.
 
@@ -364,8 +392,8 @@ SDD는 **"AI가 스스로 정책을 정하고, 자기 코드를 고치고, 시�
 | 구분 | SDD가 보장하는 것 (기계적 강제) | SDD가 단독으로 보장할 수 없는 것 (외부/인간 경계) |
 |---|---|---|
 | **스펙·승인** | 승인 없는 스펙·코드 변경 차단, 요약 변조 차단, 다중 문서 오승인 차단, 미해결 질문·오래된 근거 차단 | 사람이 비즈니스 의도 자체가 틀린 스펙과 테스트를 모두 직접 확인하고 승인하는 오판 |
-| **실행·쓰기** | 워크플로 내부 AI의 보호 테스트·공용 파일·정본 쓰기 0건 차단, 검사 중 파일 변조 검출 | 로컬 셸 리다이렉션, 외부 IDE 수동 편집, 훅 미연결 타 호스트의 직접 파일 수정 (→ CI 게이트 필요) |
-| **검증·리뷰** | 고정 케이스·등록 검사·공용 consumer 검사 강제 실행, 스냅샷·바인딩 일치 독립 리뷰 요구 | 테스트 케이스 자체가 다루지 않은 미정의 엣지 케이스, 프로그램 전체의 수학적 동치성 증명 |
+| **실행·쓰기** | 워크플로 내부 AI 및 4개 호스트 편집 훅의 보호 자산·정본 쓰기 차단, `sdd_ci.py check`로 CI 병합 전 관리 경로 우회 검출 | 로컬 셸 리다이렉션·외부 IDE 수동 편집 자체의 사전 물리 차단(→ CI 게이트 `sdd_ci.py check`로 사후 병합 차단) |
+| **검증·리뷰** | 고정 케이스·등록 검사·차동 검증·공용 consumer 검사 강제 실행, 스냅샷·바인딩 일치 독립 리뷰 요구 | 테스트 케이스 자체가 다루지 않은 미정의 엣지 케이스, 프로그램 전체의 수학적 동치성 증명 |
 
 ## 로컬 검증과 팀 CI
 

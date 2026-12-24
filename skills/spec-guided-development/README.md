@@ -2,7 +2,30 @@
 
 **업무 의미와 승인된 규칙을 구조화해 보존하고, 그 규칙으로 구현과 검증을 이어가는 에이전트 스킬**입니다. 다음 AI가 이전 대화 없이도 현재 규칙, 결정 이유, 검증 근거와 미결정 사항을 구분해 찾는 것을 목표로 합니다.
 
-사용자는 자연어로 요청합니다. 에이전트는 현재 명세와 코드를 확인하고, 결과를 바꾸는 미결정 사항만 선택지로 묻습니다. 승인된 규칙은 중간 JSON에 반영하며, Markdown은 사람이 읽는 화면으로 생성합니다.
+사용자는 자연어로 요청합니다. 에이전트는 현재 명세와 코드를 확인하고, 결과를 바꾸는 미결정 사항만 선택지로 묻습니다. 승인된 규칙은 정본 JSON에 반영하며, Markdown은 사람이 읽는 파생 문서로만 생성합니다.
+
+## 아키텍처 철학: 얇은 거버넌스 커널 + 3축 어댑터
+
+SDD는 특정 프로그래밍 언어, 테스트 프레임워크, AI 호스트에 종속되지 않도록 **결정론적 거버넌스 커널**과 **3축 플러거블 어댑터**로 분리해 설계했습니다.
+
+```text
++---------------------------------------------------------------------------+
+|  [거버넌스 커널]  sdd.py · workflow.py · write_guard.py · sdd_ci.py        |
+|  정본 해시 고정 · 지식/근거 추적 · HITL 승인 · 5분류 쓰기 차단 · A1~A3     |
+|  독립 읽기 전용 리뷰 · 완료 봉인 · 팀 CI 게이트 (표준 라이브러리 완결)      |
++-----------------+---------------------------+-----------------------------+
+                  |                           |
+   +--------------+------------+  +-----------+---------------+  +----------+------------------+
+   | ① 스펙 어댑터              |  | ② 실행·검증 어댑터         |  | ③ 호스트 훅 어댑터         |
+   | - sdd-ir/1 (실행 규칙)     |  | - adapter_argv (전 언어)  |  | - Codex (.codex/hooks.json) |
+   | - OpenAPI / SQL / .proto  |  | - spec_tdd.py (DDT/차동)  |  | - Antigravity/Air (.agents) |
+   |   (구조 diff 요약)         |  | - spec_kdt.py (KDT 러너)  |  | - Claude Code (.claude)     |
+   | - knowledge_file 사이드카  |  | - checks[] + PNG A3 보호  |  | - Gemini CLI (.gemini)      |
+   +---------------------------+  +---------------------------+  +-----------------------------+
+```
+
+- **앱 언어 코드 생성기를 두지 않는 이유:** 특정 언어용 정책 코드(`policy_generated.*`)나 프레임워크별 테스트 코드를 자동 생성하면 앱이 SDD에 강결합되고 언어별 일관성이 무너집니다. 대신 SDD는 **정본 JSON → 사람용 Markdown 뷰**만 생성하고, 실제 검증은 **표준 입출력 JSON 계약(`adapter_argv` · `spec_kdt.py`)**으로 C/C++/Rust/Go/TypeScript/JavaScript/Python을 동일하게 검증합니다.
+- **로컬 오프라인 완결:** 모든 핵심 기능은 외부 서버·DB 없이 로컬 Git 저장소와 Python 표준 라이브러리만으로 동작합니다. (운영용 중앙 Spec Hub, MSA 연합 인덱스, 런타임 정책 엔진 같은 선택 확장 방향은 원본 저장소의 `docs/spec-guided-development/ROADMAP.md`에 정리되어 있습니다.)
 
 ## 요청에서 결과까지
 
@@ -154,11 +177,13 @@ python -m venv .venv
 - **관리 범위 밖 (`unmanaged`):** `src/ui/*`, `scripts/dev/*`, 일반 문서 등 등록하지 않은 폴더는 기존 바이브코딩 방식으로 자유롭게 직접 편집할 수 있습니다.
 - 이후 보호가 필요한 도메인이 늘어나면 같은 `.sdd/config.json`의 `documents` 배열에 도메인 문서와 폴더 패턴만 추가해 점진적으로 확장합니다.
 
-### Codex에서 프로젝트에 SDD 설정하기
+### 프로젝트에 SDD 초기 설정하기
 
-1. 대상 프로젝트를 Codex에서 열고 **“이 프로젝트에 SDD를 설정해줘”**라고 요청합니다.
-2. 등록 미리보기에서 관리할 명세·코드·테스트 경로, 실행할 검사 명령, 훅 설정을 확인하고 승인합니다. 같은 디렉터리에 추가될 새 파일도 관리하려면 `src/payments/*`처럼 경로 패턴이 범위에 포함됐는지 확인합니다. Python 검사 명령을 등록할 때는 `verify --run` 중 `.pyc` 생성으로 `files_unchanged_during_checks=false` 오탐이 나지 않도록 `argv`에 `-B` 옵션(예: `["python", "-B", ...]`)을 넣거나 `.gitignore`에 `__pycache__/`를 포함합니다.
-3. 승인하면 실행기가 대상 프로젝트의 `.codex/hooks.json`에 훅을 추가하고 기존 훅 항목을 보존합니다. Codex에서 **Review hooks** 또는 **Settings → Hooks**를 열어 추가된 훅을 검토하고 신뢰합니다. 훅 등록과 앱의 신뢰 승인은 각각 확인합니다. [설정 상세 절차](references/workflow.md#codex-project-setup) · [Codex 훅 검토·신뢰](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)
+지원하는 호스트(`codex`, `antigravity`, `claude`, `gemini`) 어디서나 같은 절차로 프로젝트에 SDD를 연결할 수 있습니다.
+
+1. 대상 프로젝트를 사용 중인 호스트에서 열고 **“이 프로젝트에 SDD를 설정해줘”**라고 요청합니다. 에이전트는 내부적으로 `workflow.py start --setup-host <codex|antigravity|claude|gemini>`를 실행합니다. (`--setup-codex`는 `--setup-host codex`의 하위 호환 별칭입니다.)
+2. 등록 미리보기(`awaiting_registration`)에서 관리할 명세·코드·테스트 경로, 실행할 검사 명령, 호스트 훅 설정(`host_hook`)을 확인하고 승인합니다. 같은 디렉터리에 추가될 새 파일도 관리하려면 `src/payments/*`처럼 경로 패턴이 범위에 포함됐는지 확인합니다. Python 검사 명령을 등록할 때는 `verify --run` 중 `.pyc` 생성으로 `files_unchanged_during_checks=false` 오탐이 나지 않도록 `argv`에 `-B` 옵션(예: `["python", "-B", ...]`)을 넣거나 `.gitignore`에 `__pycache__/`를 포함합니다.
+3. 승인하면 실행기가 기존 설정을 보존하면서 해당 호스트의 훅 설정 파일(`.codex/hooks.json`, `.agents/hooks.json`, `.claude/settings.json`, `.gemini/settings.json`)을 설치하고 `setup_complete`로 종료합니다. 호스트별 별도 신뢰 승인이 필요한 경우(예: Codex의 **Review hooks** / **Settings → Hooks**) 호스트 앱에서 등록된 훅을 활성화합니다. [설정 상세 절차](references/workflow.md#project-setup)
 
 ```mermaid
 flowchart TD
@@ -391,7 +416,7 @@ SDD는 정본 JSON에서 사람이 읽는 Markdown만 생성합니다. 애플리
 
 ### 로컬 SDD 검증 설정 (전부 선택적 opt-in)
 
-Phase 1의 데이터 주도 테스트(DDT)는 `sdd-ir/1` 정본에서 경계·분기·전이와 잘못된 입력을 도출합니다. 파생 파일은 사람이 읽는 Markdown입니다. 서비스 코드와 테스트 코드는 각 앱에서 작성합니다. Phase 2의 모든 검증·보호 기능은 **기본 비활성(opt-in)**이며, 프로젝트 `.sdd/config.json`에 등록하지 않으면 실행되지 않습니다.
+데이터 주도 테스트(DDT)는 `sdd-ir/1` 정본에서 경계·분기·전이와 잘못된 입력을 도출합니다. 파생 파일은 사람이 읽는 Markdown뿐이며, 서비스 코드와 테스트 코드는 각 앱의 언어와 프레임워크로 작성합니다. 아래 고급 검증·보호 기능은 **전부 기본 비활성(opt-in)**이며, 프로젝트 `.sdd/config.json`에 등록하지 않으면 실행되지 않습니다.
 
 | 기능 | `.sdd/config.json` 활성화 위치 | 기본값 (미설정 시) |
 |---|---|---|

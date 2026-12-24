@@ -13,7 +13,8 @@ SHARED_READONLY = 'shared_readonly'
 MANAGED_CODE = 'managed_code'
 UNMANAGED = 'unmanaged'
 
-CONTROL_PATHS = (sdd.CONFIG, '.codex/hooks.json', '.sdd/freshness.json')
+HOST_HOOK_PATHS = ('.codex/hooks.json', '.agents/hooks.json', '.claude/settings.json', '.gemini/settings.json')
+CONTROL_PATHS = (sdd.CONFIG, '.sdd/freshness.json', *HOST_HOOK_PATHS)
 
 
 def normal_key(name):

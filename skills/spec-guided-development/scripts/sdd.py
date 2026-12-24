@@ -165,7 +165,7 @@ def config(root):
     require(isinstance(shared, list), 'shared_dependencies must be an array')
     all_checks = names | spec_integration.check_names(cfg)
     reserved_shared = (
-        {CONFIG, '.codex/hooks.json', '.sdd/freshness.json'}
+        {CONFIG, '.sdd/freshness.json', '.codex/hooks.json', '.agents/hooks.json', '.claude/settings.json', '.gemini/settings.json'}
         | knowledge_paths(cfg) | {d['path'] for d in docs}
         | spec_integration.protected_paths(cfg)
     )

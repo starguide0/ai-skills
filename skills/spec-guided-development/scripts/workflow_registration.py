@@ -19,7 +19,10 @@ SOURCE_EXTENSIONS = frozenset({
     '.py', '.js', '.ts', '.tsx', '.jsx', '.json', '.md', '.yaml', '.yml',
     '.toml', '.sql', '.rs', '.go', '.java', '.cs', '.html', '.css',
 })
-CONTROL_SCOPED_FILES = frozenset({'.sdd/config.json', '.sdd/freshness.json', '.codex/hooks.json'})
+CONTROL_SCOPED_FILES = frozenset({
+    '.sdd/config.json', '.sdd/freshness.json',
+    '.codex/hooks.json', '.agents/hooks.json', '.claude/settings.json', '.gemini/settings.json',
+})
 
 
 def normalize_scope(scope):
@@ -51,7 +54,7 @@ def _matches_scope(rel_path, patterns):
 
 
 def _dir_may_match(rel_dir, patterns):
-    if rel_dir in ('.sdd', '.codex'):
+    if rel_dir in ('.sdd', '.codex', '.agents', '.claude', '.gemini'):
         return True
     for pat in patterns:
         parts = pat.split('/')

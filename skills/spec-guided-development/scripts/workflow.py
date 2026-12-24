@@ -15,9 +15,12 @@ import subprocess
 import sys
 import tempfile
 
+import antigravity_write_hook
+import claude_write_hook
 import codex_review
 import codex_write_hook
 import freshness
+import gemini_write_hook
 import pipeline
 import process_runner
 import sdd
@@ -31,6 +34,13 @@ import workflow_questions as questions
 import workflow_registration as registration
 import workflow_content_review as content_review
 import workflow_chat as chat
+
+SETUP_HOSTS = {
+    'codex': {'module': codex_write_hook, 'coverage': 'PreToolUse / apply_patch'},
+    'antigravity': {'module': antigravity_write_hook, 'coverage': 'PreToolUse / ' + antigravity_write_hook.MATCHER},
+    'claude': {'module': claude_write_hook, 'coverage': 'PreToolUse / ' + claude_write_hook.MATCHER},
+    'gemini': {'module': gemini_write_hook, 'coverage': 'BeforeTool / ' + gemini_write_hook.MATCHER},
+}
 
 
 class RequiredDecisionBypass(ValueError):
@@ -403,31 +413,46 @@ class Workflow:
                                if job['phase'] == 'completed' else
                                ('inspect_then_resume_or_start_new' if job['phase'] == 'blocked' else job['phase'])}
         if job['phase'] == 'setup_complete':
-            hook_path = codex_write_hook.HOOK_PATH
+            host = self._setup_host(job)
+            spec = SETUP_HOSTS[host]
+            hook_path = spec['module'].HOOK_PATH
             expected = job['registration_package']['targets'][hook_path].encode('utf-8')
             try:
                 configured = sdd.safe(self.root, hook_path).read_bytes() == expected
             except (ValueError, OSError):
                 configured = False
-            result.update(codex_hook_configured=configured,
-                          next_action='review_and_trust_codex_hook' if configured else 'inspect_codex_hook')
+            result.update(setup_host=host, host_hook_path=hook_path, host_hook_configured=configured)
+            if host == 'codex':
+                result.update(codex_hook_configured=configured,
+                              next_action='review_and_trust_codex_hook' if configured else 'inspect_codex_hook')
+            else:
+                result.update(next_action='review_and_verify_host_hook' if configured else 'inspect_host_hook')
         return result
 
-    def start(self, ident, request, evidence, *, setup_codex=False, scope=None):
+    @staticmethod
+    def _setup_host(job):
+        return job.get('setup_host') or ('codex' if job.get('setup_codex') else None)
+
+    def start(self, ident, request, evidence, *, setup_codex=False, setup_host=None, scope=None):
         sdd.require(isinstance(request, str) and request.strip() and isinstance(evidence, str) and evidence.strip(),
                     'Request and its caller-supplied evidence are required')
+        if setup_codex:
+            sdd.require(setup_host in (None, 'codex'), 'Conflicting --setup-codex and --setup-host')
+            setup_host = 'codex'
+        if setup_host is not None:
+            sdd.require(setup_host in SETUP_HOSTS, 'Unsupported setup host: ' + str(setup_host))
         normalized_scope = registration.normalize_scope(scope)
         with trust_baseline.scoped(**self.trust_kwargs()), guard(self.root, ident):
             directory = self.directory(ident)
             if (directory / 'run.json').exists():
                 old = self.load(ident)
                 sdd.require(old['request'] == request and old['request_evidence'] == evidence
-                            and old.get('setup_codex', False) == setup_codex
+                            and self._setup_host(old) == setup_host
                             and old.get('discovery_scope') == normalized_scope,
                             'Request id already belongs to different input')
                 return self.status(ident)
             sdd.require(not sdd.state_path(self.root, ident).exists(), 'Change identifier already exists outside this workflow')
-            repository_only=not registration.needed(self.root) and (setup_codex or not (self.root/'.git').exists())
+            repository_only=not registration.needed(self.root) and (bool(setup_host) or not (self.root/'.git').exists())
             bootstrap=registration.needed(self.root) or repository_only
             if normalized_scope is not None:
                 sdd.require(registration.needed(self.root),
@@ -455,8 +480,10 @@ class Workflow:
                 job['trust_mode'] = trust_report['mode']
                 job['trusted_baseline_sha256'] = trust_report['baseline_sha256']
                 job['trusted_baseline_target'] = trust_report['target_digest']
-            if setup_codex:
-                job['setup_codex'] = True
+            if setup_host:
+                job['setup_host'] = setup_host
+                if setup_host == 'codex':
+                    job['setup_codex'] = True
             if repository_only:
                 sdd.config(self.root)
                 self.publish_registration(job,registration.repository_package(self.root),self.snapshot(job))
@@ -739,16 +766,20 @@ class Workflow:
         if job.get('discovery_scope'):
             preview['discovery_scope'] = job['discovery_scope']
             preview['excluded_directories'] = registration.excluded_directories(self.root, job['discovery_scope'])
-        if job.get('setup_codex'):
-            path=codex_write_hook.HOOK_PATH
-            target=sdd.safe(self.root,path)
-            original=sdd.digest(target) if target.is_file() else None
-            hook=codex_write_hook.registration_target(self.root, trust_kwargs=self.trust_kwargs())
-            package['targets'][path]=hook
-            package['originals'][path]=original
-            preview['registration']={key:package['configuration'][key] for key in ('documents','checks')}
-            preview['codex_hook']={'path':path,'configuration':json.loads(hook),
-                                   'coverage':'PreToolUse / apply_patch'}
+        host = self._setup_host(job)
+        if host:
+            spec = SETUP_HOSTS[host]
+            path = spec['module'].HOOK_PATH
+            target = sdd.safe(self.root, path)
+            original = sdd.digest(target) if target.is_file() else None
+            hook = spec['module'].registration_target(self.root, trust_kwargs=self.trust_kwargs())
+            package['targets'][path] = hook
+            package['originals'][path] = original
+            preview['registration'] = {key: package['configuration'][key] for key in ('documents', 'checks')}
+            hook_preview = {'path': path, 'configuration': json.loads(hook), 'coverage': spec['coverage']}
+            preview['host_hook'] = {'host': host, **hook_preview}
+            if host == 'codex':
+                preview['codex_hook'] = hook_preview
         sdd.write_json(sdd.safe(self.root,package_path),package)
         sdd.write_json(sdd.safe(self.root,preview_path),preview)
         job['registration_base']=registration.configuration(self.root)
@@ -821,7 +852,7 @@ class Workflow:
         check_external()
         registration.install(self.root,package,lambda:self.save(job),check_external)
         cfg=sdd.config(self.root)
-        phase='setup_complete' if job.get('setup_codex') else 'planning'
+        phase='setup_complete' if self._setup_host(job) else 'planning'
         trust_id = trust_baseline.fingerprint_identity(self.root, **self.trust_kwargs())
         job.pop('plan_feedback', None)
         job.update(bootstrap=False,policy=rules.load(cfg),phase=phase,interaction=None,plan_failures=0)
@@ -1610,11 +1641,15 @@ class Workflow:
             context=registration.packet(self.root,job,policy['limits']['source_chars']) if job.get('bootstrap') else self.packet(job)
             if locked:
                 context['required_decision'] = job['required_decision']
-            if job.get('setup_codex'):
-                context['codex_setup'] = {
+            setup_host = self._setup_host(job)
+            if setup_host:
+                setup_info = {
                     'scope': 'Propose initial SDD registration and checks only. No application changes.',
                     'paths': 'Use project-relative code/test patterns for approved directories that may get new files.',
                 }
+                context['host_setup'] = {'host': setup_host, **setup_info}
+                if setup_host == 'codex':
+                    context['codex_setup'] = setup_info
             value = self.invoke(job, 'plan', {**context, 'feedback': job.get('plan_feedback')},
                                 workers.bootstrap_schema() if job.get('bootstrap') else workers.plan_schema(sdd.config(self.root)))
             job['staged_plan_result']={'value':value,'worker':job['last_worker'].copy()};self.save(job)
@@ -1772,6 +1807,7 @@ def main():
         if name == 'start':
             command.add_argument('--request-file', required=True); command.add_argument('--evidence', required=True)
             command.add_argument('--setup-codex', action='store_true')
+            command.add_argument('--setup-host', choices=tuple(SETUP_HOSTS))
             command.add_argument('--scope', action='append', default=[])
         if name in ('answer', 'approve', 'confirm'):
             command.add_argument('--token', required=True); command.add_argument('--evidence', required=True)
@@ -1799,7 +1835,7 @@ def main():
         if args.command == 'handle': result = handle_event(engine, json.load(sys.stdin))
         elif args.command == 'start':
             engine.start(args.id, sdd.safe(engine.root, args.request_file).read_text(encoding='utf-8'),
-                         args.evidence, setup_codex=args.setup_codex, scope=args.scope or None)
+                         args.evidence, setup_codex=args.setup_codex, setup_host=args.setup_host, scope=args.scope or None)
             result = engine.advance(args.id)
         elif args.command in ('advance', 'status'): result = getattr(engine, args.command)(args.id)
         elif args.command == 'answer':
