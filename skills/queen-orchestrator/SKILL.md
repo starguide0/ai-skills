@@ -1,71 +1,52 @@
 ---
 name: queen-orchestrator
 description: >-
-  Host-agnostic Queen-Worker orchestrator skill. The active host agent
-  (Antigravity/Gemini, OpenCode, Claude Code, Cursor, or Codex) acts as Queen
-  for task decomposition, business-accuracy verification, and clean user-facing
-  presentation, while delegating execution and analysis via configurable
-  role-based routing (OpenAI Codex CLI, OpenCode CLI, local Ollama/LM Studio,
+  Host-agnostic Queen-Worker orchestrator skill enforcing strict Brain vs.
+  Hands-and-Feet separation. The active host agent acts exclusively as Queen
+  (human interface, dialogue, visuals/diagrams, intent/direction setting,
+  orchestration, and business-accuracy verification), while delegating all
+  AI-driven analysis, coding, refactoring, review, and AI-assisted testing to
+  configured Worker backends (Codex CLI, OpenCode CLI, Ollama/LM Studio,
   OpenRouter, or native host subagents) using zero-file structured JSON.
 ---
 
-# Queen Orchestrator (Host-Agnostic Multi-AI Delegation)
+# Queen Orchestrator (Brain vs. Hands-and-Feet Delegation)
 
-Whichever agent loads this skill is the **Queen** (orchestrator, business-accuracy verifier, and presenter). Heavy execution, codebase analysis, refactoring, test generation, and log compression are delegated to **pluggable Worker backends** configured by role, with automatic fallback to the host's native subagent.
+Whichever agent loads this skill is **Queen** (**Brain + Human Interface ONLY**): owns user dialogue, diagrams, `queen_intent`, orchestration, business-accuracy verification, and 0-token deterministic CLI tools (`rg`, `git`, test/container CLI). Queen NEVER performs direct AI code/file edits (even 1–2 files) or unguided deep exploration. **Workers** (**Hands & Feet ONLY**) execute all AI analysis, edits, tests, and review within `queen_intent` and return strict JSON matching [worker-response.schema.json](./resources/worker-response.schema.json) (or custom `--output-schema`).
 
-## 1. Division of Labor
+## 1. Cost Ladder, Division of Labor & External Workflow Coexistence
 
-| Role | Owner | Responsibilities | Does NOT Do |
-|---|---|---|---|
-| **0-Token Local** | Shell / Python / `rg` / `git` | Simple search, counts, `git diff --stat`, deterministic transforms | LLM calls |
-| **Worker** | Configured Backend (`codex-cli`, `opencode-cli`, `openai-compat-http`, or `host-subagent`) | Scoped coding, code-level build/test/lint verification, deep analysis, strict JSON output | Human prose, apologies, diagrams, guessing on unclear premises |
-| **Queen** | Active Host Agent (Gemini / Claude / OpenCode / Cursor / Codex) | Task decomposition, acceptance criteria, **business-accuracy review**, clean explanation & visual diagram migration | Re-reading entire repos already verified by a worker, dumping raw worker JSON or bureaucratic prose |
+1. **Cost Ladder (Pick Cheapest Sufficient Tier)**:
+   - **0-Token CLI (Queen direct)**: Simple lookups (`rg`, `git diff --stat`) or deterministic test/Docker commands needing no AI reasoning.
+   - **Stateless Local / HTTP LLM (`local-ollama`, `local-lmstudio`, `openrouter-free`)**: Bounded summary, diff/checklist review, or `read-only-json` extraction within `max_context_chars`.
+   - **Agentic CLI (`openai-codex`, `opencode-cli`, `codex-oss`, or `host-subagent`)**: Multi-file edits, builds/tests, or complex investigation (`implementer`, `analyst`, `reviewer`).
+2. **External Workflow & Governance Coexistence**: When a project defines its own workflow or governance (e.g., SDD, release gates, or custom orchestrators), Queen MUST honor its user dialogue, approval gates, and write ownership. Delegate only bounded AI generation via `--mode read-only-json --output-schema <path>` (with `--prompt-file <path>` or `--task-spec-b64`), or inject spec file paths into `TaskSpec.scope_files` and `constraints`.
 
-## 2. Role-Based Routing & Capabilities
+## 2. Routing, Capabilities & Data Boundary
 
-Routing is driven by `~/.config/queen-orchestrator/providers.json` (auto-initialized from [providers.default.json](./resources/providers.default.json) on first run, keeping the skill repo clean). Inspect or update routing anytime without hand-editing JSON via `run_worker.py --status`, `--enable <id>`, `--disable <id>`, or `--set-route <role> <p1,p2,...>`.
+Config lives in `~/.config/queen-orchestrator/providers.json` (initialized from [providers.default.json](./resources/providers.default.json)). Manage via `--status`, `--enable <id>`, `--disable <id>`, or `--set-route <role[:tier]|read-only-json[:tier]> <csv>`.
 
-- **Agentic backends** (`capabilities: ["analyst", "implementer", "reviewer"]`):
-  - `openai-codex` (`codex exec --ephemeral --ignore-user-config --output-schema`)
-  - `opencode-cli` (`opencode run`)
-  - `codex-oss` (`codex exec --oss --local-provider ollama|lmstudio`)
-  - `host-subagent` (zero-config fallback: e.g., Antigravity `invoke_subagent` with `flash_lite`/`flash`, Claude Code subagent, or OpenCode subagent)
-- **Stateless HTTP backends** (`capabilities: ["analyst", "reviewer"]`):
-  - `local-ollama`, `local-lmstudio`, `openrouter-free`, or any OpenAI-compatible `/v1/chat/completions` endpoint.
-  - Automatically skipped for `implementer` tasks that require file edits or shell test execution.
-  - API keys are NEVER stored in JSON; only `api_key_env` (environment variable name) is configured.
+- **Agentic backends** (`analyst`, `implementer`, `reviewer`): `openai-codex`, `opencode-cli` (**strict read-only guard**: skipped on `read-only` unless `supports_read_only=true`), `codex-oss`, `host-subagent`.
+- **Stateless HTTP backends** (`analyst`, `reviewer`, `read-only-json`): `local-ollama`, `local-lmstudio`, `openrouter-free` (`api_key_env` only, never keys in JSON). Auto-skipped for `implementer` file-edit tasks.
+- **0-Token Context Packer & Data Boundary (HTTP backends)**: Auto-packs `scope_files` + repeatable `--context-file <path>` + optional `--include-diff` up to `--max-context-chars <int>` (`0` = provider `max_context_chars` or `60000`; `< 0` exits `2`). **Fail-closed**: never send `.env*`, keys/certs (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`), `*secret*`, `*credential*`, `*.sqlite*`, `*.db`, or outside-`work_dir` paths to external HTTP providers (`sensitive_context_blocked`). Never silently truncates: exceeding budget emits `context_budget_exceeded` and falls through to the next provider.
 
-## 3. Zero-File Direct Communication Protocol
+## 3. Zero-File Protocol & Anti-Sycophancy Co-Assignment
 
-- **Do NOT create task or state files on disk.** Pass compact JSON directly via `--task-spec` or `--task-spec-b64` (UTF-8 Base64 for multiline/non-ASCII specs), or pipe via `stdin`.
-- Carry multi-step context inline inside `state_summary` within the `TaskSpec` payload — never leave orphan `handoff-state.json` or `task_*.yaml` files behind.
-- **Mandatory Anti-Sycophancy Co-Assignment**: Every Worker and native `host-subagent` MUST run with the global **Anti-Sycophancy & Objective Reasoning** rules (loaded from `~/.gemini/config/GEMINI.md` rules 1–6, with a host-agnostic fallback) while **excluding Queen-only presentation rules** (such as Diagram-First / ASCII diagrams) so strict JSON output is never broken.
-  - External backends receive these rules automatically via `scripts/run_worker.py`.
-  - Native host subagents (`invoke_subagent`, Claude Code / OpenCode subagents) MUST receive the compact Anti-Sycophancy block explicitly inside their `Prompt` or `SystemPrompt` (see [protocol-and-state.md](./references/protocol-and-state.md)).
-- See [protocol-and-state.md](./references/protocol-and-state.md) for the exact `TaskSpec` and inline `state_summary` format.
+- **No orphan task/state files**: Pass compact JSON via `--task-spec`, `--task-spec-b64`, `stdin`, or raw `--prompt-file <path>`. Carry multi-step context in `TaskSpec.state_summary`.
+- **Queen-Directed Intent**: Anchor workers with `queen_intent`, `questions[]`/`review_focus[]`, `do_not_decide[]`, `scope_files`, and `acceptance_criteria`. Workers MUST challenge factually flawed premises with evidence instead of agreeing.
+- **Hybrid Language Policy**: Write technical rules and constraints in concise English; preserve domain terms, UI copy, and literal errors verbatim in quotes (`--task-spec-b64`). Queen replies in the user's language.
+- **Mandatory Anti-Sycophancy Co-Assignment**: External workers receive built-in neutral rules 1–6 automatically via `run_worker.py` (optionally overridden via `QUEEN_ANTI_SYCOPHANCY_FILE` pointing to an external markdown file, excluding Queen-only diagram rules). Native `host-subagent` calls MUST prepend the Anti-Sycophancy block explicitly (see [protocol-and-state.md](./references/protocol-and-state.md)).
 
-## 4. Execution, Anti-Backtracking & Loop Termination
+## 4. Dispatcher Execution, Custom Schemas & Gate Rules
 
-1. **Decide whether to delegate**: Use 0-token local tools for simple lookups; handle tiny 1–2 file edits directly in the Queen; delegate heavy coding, multi-file refactors, tests, or large-file analysis.
-2. **Invoke the dispatcher** (Python 3 stdlib, cross-platform; resolve `scripts/run_worker.py` relative to this `SKILL.md`'s directory; use `python3` on macOS/Linux or `python` on Windows, as a single-line command):
+1. **Invoke `scripts/run_worker.py`** (`python3` on macOS/Linux, `python` on Windows):
    ```bash
    python3 "<skill_dir>/scripts/run_worker.py" --role analyst --tier lite --work-dir "<project_root>" --task-spec-b64 "<utf8_base64_json>"
    ```
-   *(Note: `--tier` selects the model tier for `codex-cli`; fixed-model HTTP/CLI providers use their configured `model`. On Windows Antigravity, external CLI/network backends require unsandboxed execution; inner isolation is enforced by the worker's own sandbox flag.)*
-3. **Prevent backtracking ("착각했습니다") spirals**:
-   - Every worker run is stateless (`--ephemeral` for Codex) and constrained to [worker-response.schema.json](./resources/worker-response.schema.json).
-   - Workers MUST stop without editing and return `status: "NEED_INFO"` or `"BLOCKED"` with `missing_facts[]` if any premise is missing.
-   - Never resume a confused worker session: revert unintended edits if needed, pass only verified facts/errors in inline `state_summary`, and start a fresh call.
-4. **Automatic fallback to `host-subagent` (or Queen direct)**:
-   - If all configured external providers are unavailable, disabled, or hit quota/rate limits, `run_worker.py` returns `status: "FALLBACK_HOST_SUBAGENT"` in JSON.
-   - If the active host supports native subagents (e.g., Antigravity `invoke_subagent` with `Model: "flash_lite"`/`"flash"`, Claude Code subagent, OpenCode subagent), the Queen delegates the same `TaskSpec`, strict JSON contract, **and** the global **Anti-Sycophancy & Objective Reasoning** rules (rules 1–6 from `~/.gemini/config/GEMINI.md`, excluding Queen-only Diagram-First rules).
-   - If the active host has no native subagent tool (e.g., non-interactive Codex CLI or Cursor), the Queen executes the task directly while preserving the same verification criteria.
-5. **Verification split & loop cap (`max_loops = 2`)**:
-   - **Code-level verification (Worker)**: `implementer` runs build/test/lint inside its turn and populates `checks`.
-   - **Business-accuracy verification (Queen)**: Check `git diff --stat` (no out-of-scope or weakened test edits), verify `checks.passed`, and spot-check 1–2 cited `verified_facts[].evidence` only if risky.
-   - Stop immediately on `status == "OK"` + `checks.passed == true` + requirements met. Escalate at most once (`standard` → `heavy`); on 2nd failure or quota exhaustion, fall back to `host-subagent` or handle directly.
-6. **Maintenance notices**:
-   - [sync_models.py](./scripts/sync_models.py) runs automatically (0-token) on a 7-day TTL, CLI version change, or `~/.codex/models_cache.json` change, storing state in `~/.config/queen-orchestrator/model-registry.json`.
-   - If `open_issues` contains `[Codex CLI Update Available]` or `[Model Registry]`, append a 1-line notice at the end of the Queen's final reply.
-7. **Presentation migration**:
-   - Never dump raw worker JSON or bureaucratic boilerplate. Translate `verified_facts`, `changed_files`, `checks`, and `open_issues` into clear, concise prose with compact visual diagrams.
+   - **Key flags**: `--mode direct-edit|read-only-json` (`read-only-json` enforces `read-only` sandbox and disables Codex hooks), `--output-schema <path>`, `--prompt-file <path>`, `--context-file <path>` (repeatable), `--include-diff`, `--max-context-chars <int>`, `--exclude-provider <ids>` (comma-separated or repeated), `--set-route <role[:tier]|read-only-json[:tier]> <csv>`.
+   - **Custom `--output-schema` contract**: Prints **pure** schema-validated JSON on `stdout` (no `_dispatch` injected), emits `[queen-orchestrator] dispatch={...}` on `stderr`, and exits **`3` with empty `stdout`** when all providers fail (`FALLBACK_HOST_SUBAGENT`).
+2. **Permission Escalation Gate (`--allow-host-env`)**: Start in default `read-only` / `workspace-write`. If a headless worker returns `BLOCKED` (or host/Docker/VM/network debugging is required), first check 0-token CLI; otherwise obtain explicit user approval before re-running with `--allow-host-env` (`danger-full-access`, `600s` default timeout, optional `--timeout <sec>`). Never enable silently.
+3. **Stateless Recovery (`max_loops = 2`)**: Discard confused sessions, revert unintended edits via 0-token `git`, pass only verified errors in `state_summary`, and start fresh. Stop on `OK` + `checks.passed` (escalate at most once `standard` -> `heavy`).
+4. **Cross-Provider Review (High-Risk Only)**: Trigger `reviewer` (`read-only`) on security/auth/secrets, DB/API contracts, concurrency/lifecycle, 3–4+ files, test changes/gaps, or user request. Pass `--exclude-provider <implementer_provider>` (or configure `reviewer:<tier>`) for independent cross-provider review.
+5. **Host Fallback**: On `FALLBACK_HOST_SUBAGENT` (or exit `3` with custom schema), delegate the same `TaskSpec`/schema and Anti-Sycophancy block to the host native subagent; act directly only if no subagent tool exists.
+6. **Maintenance & 1-Line Attribution**: [sync_models.py](./scripts/sync_models.py) syncs Codex models (7-day TTL). Surface `[Codex CLI Update Available]` / `[Model Registry]` notices as a 1-line note. Always translate worker JSON into concise user prose/diagrams and append one exact attribution line from `_dispatch` (or stderr `dispatch=`): e.g., `[Worker: openai-codex (gpt-6.2-sol/medium, implementer)]` or `[Worker: host-subagent (fallback; skipped: ...)]`. Never dump raw JSON.

@@ -4,7 +4,8 @@
   "routing": {
     "analyst": ["openai-codex", "local-ollama", "openrouter-free", "host-subagent"],
     "implementer": ["openai-codex", "opencode-cli", "codex-oss-ollama", "host-subagent"],
-    "reviewer": ["openai-codex", "openrouter-free", "local-ollama", "host-subagent"]
+    "reviewer": ["openai-codex", "openrouter-free", "local-ollama", "host-subagent"],
+    "read-only-json": ["openai-codex", "local-ollama", "openrouter-free", "host-subagent"]
   },
   "providers": {
     "openai-codex": {
@@ -23,6 +24,7 @@
       "type": "opencode-cli",
       "enabled": false,
       "command": "opencode",
+      "supports_read_only": false,
       "capabilities": ["analyst", "implementer", "reviewer"]
     },
     "codex-oss-ollama": {
@@ -40,6 +42,7 @@
       "health_url": "http://127.0.0.1:11434/api/tags",
       "model": "auto",
       "api_key_env": "",
+      "max_context_chars": 60000,
       "timeout_sec": 60,
       "capabilities": ["analyst", "reviewer"]
     },
@@ -50,6 +53,7 @@
       "health_url": "http://127.0.0.1:1234/v1/models",
       "model": "auto",
       "api_key_env": "",
+      "max_context_chars": 60000,
       "timeout_sec": 60,
       "capabilities": ["analyst", "reviewer"]
     },
@@ -59,6 +63,7 @@
       "base_url": "https://openrouter.ai/api/v1",
       "model": "openrouter/free",
       "api_key_env": "OPENROUTER_API_KEY",
+      "max_context_chars": 60000,
       "timeout_sec": 60,
       "capabilities": ["analyst", "reviewer"]
     },
