@@ -349,6 +349,64 @@ class HostWriteHooksTests(unittest.TestCase):
                     self.assertTrue(status['codex_hook_configured'])
                 self.assertTrue((self.root / hook_path).is_file())
 
+    def test_setup_host_stages_only_gitignore_idempotently(self):
+        import workflow
+
+        engine = workflow.Workflow(self.root)
+        gitignore = self.root / '.gitignore'
+        prettier = self.root / '.prettierignore'
+        self.assertFalse(gitignore.exists())
+        self.assertFalse(prettier.exists())
+
+        # Without .prettierignore or .gitignore, --setup-host stages only .gitignore with pure SDD runtime paths.
+        pending = engine.start('setup-gitignore-only', 'Set up SDD for antigravity', 'user:setup', setup_host='antigravity')
+        preview = json.loads((self.root / pending['interaction']['preview']).read_text(encoding='utf-8'))
+        self.assertEqual(
+            preview['ignore_updates'],
+            [{'path': '.gitignore', 'added': ['.sdd/runtime/', '.sdd/changes/']}],
+        )
+        self.assertFalse(gitignore.exists())
+        self.assertFalse(prettier.exists())
+
+        engine.approve('setup-gitignore-only', pending['interaction']['token'], 'user:approve', [])
+        self.assertTrue(gitignore.is_file())
+        self.assertFalse(prettier.exists())
+        gitignore_text = gitignore.read_text(encoding='utf-8')
+        self.assertIn('# SDD local runtime', gitignore_text)
+        gitignore_lines = gitignore_text.splitlines()
+        self.assertIn('.sdd/runtime/', gitignore_lines)
+        self.assertIn('.sdd/changes/', gitignore_lines)
+        for excluded in ('__pycache__/', '*.pyc', '.agents/hooks.json'):
+            self.assertNotIn(excluded, gitignore_lines)
+
+        # With an existing .prettierignore and existing custom .gitignore entry, .prettierignore stays untouched
+        # and only missing pure SDD runtime paths are appended to .gitignore.
+        prettier.write_text('dist/\n', encoding='utf-8')
+        before_prettier = prettier.read_bytes()
+        gitignore.write_text('dist/\n.sdd/runtime/\n', encoding='utf-8')
+        pending_two = engine.start('setup-with-prettier', 'Set up SDD for claude', 'user:setup', setup_host='claude')
+        preview_two = json.loads((self.root / pending_two['interaction']['preview']).read_text(encoding='utf-8'))
+        self.assertEqual(
+            preview_two['ignore_updates'],
+            [{'path': '.gitignore', 'added': ['.sdd/changes/']}],
+        )
+        engine.approve('setup-with-prettier', pending_two['interaction']['token'], 'user:approve', [])
+        self.assertEqual(prettier.read_bytes(), before_prettier)
+        updated_lines = gitignore.read_text(encoding='utf-8').splitlines()
+        self.assertEqual(updated_lines.count('.sdd/runtime/'), 1)
+        self.assertEqual(updated_lines.count('.sdd/changes/'), 1)
+        self.assertIn('dist/', updated_lines)
+        self.assertNotIn('.claude/settings.json', updated_lines)
+
+        # Re-running setup when both runtime entries already exist is idempotent and emits no ignore_updates.
+        before_gitignore = gitignore.read_bytes()
+        pending_three = engine.start('setup-idempotent', 'Verify claude setup', 'user:setup', setup_host='claude')
+        preview_three = json.loads((self.root / pending_three['interaction']['preview']).read_text(encoding='utf-8'))
+        self.assertNotIn('ignore_updates', preview_three)
+        engine.approve('setup-idempotent', pending_three['interaction']['token'], 'user:approve', [])
+        self.assertEqual(gitignore.read_bytes(), before_gitignore)
+        self.assertEqual(prettier.read_bytes(), before_prettier)
+
 
 if __name__ == '__main__':
     unittest.main()

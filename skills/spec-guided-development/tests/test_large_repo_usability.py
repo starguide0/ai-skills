@@ -2,6 +2,7 @@
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -112,10 +113,33 @@ class LargeFiles(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout.strip()), (17, 'arg with space'))
         with self.assertRaisesRegex(ValueError, 'Unsafe Windows batch'):
             process_runner.run(['mytool-shim', 'a&b'], env=env)
-        (self.root / 'child.py').write_text(
-            "from pathlib import Path\nimport time\nPath('started').touch()\n"
-            "time.sleep(2)\nPath('survived').touch()\n")
-        shim.write_text('@echo off\n"' + sys.executable + '" -B child.py\n')
+        if 'windowsapps' in sys.executable.lower():
+            node = shutil.which('node')
+            if node:
+                (self.root / 'child.js').write_text(
+                    "const fs = require('fs');\n"
+                    "fs.writeFileSync('started', '');\n"
+                    "setTimeout(() => fs.writeFileSync('survived', ''), 2000);\n",
+                    encoding='utf-8',
+                )
+                shim.write_text(f'@echo off\n"{node}" child.js\n', encoding='utf-8')
+            else:
+                ps = shutil.which('powershell.exe') or 'powershell.exe'
+                (self.root / 'child.ps1').write_text(
+                    "$null = New-Item -ItemType File -Path started -Force\n"
+                    "Start-Sleep -Seconds 2\n"
+                    "$null = New-Item -ItemType File -Path survived -Force\n",
+                    encoding='utf-8',
+                )
+                shim.write_text(
+                    f'@echo off\n"{ps}" -NoProfile -ExecutionPolicy Bypass -File child.ps1\n',
+                    encoding='utf-8',
+                )
+        else:
+            (self.root / 'child.py').write_text(
+                "from pathlib import Path\nimport time\nPath('started').touch()\n"
+                "time.sleep(2)\nPath('survived').touch()\n")
+            shim.write_text('@echo off\n"' + sys.executable + '" -B child.py\n')
         with self.assertRaises(subprocess.TimeoutExpired):
             process_runner.run(['mytool-shim'], env=env, cwd=self.root, timeout=1)
         self.assertTrue((self.root / 'started').exists())

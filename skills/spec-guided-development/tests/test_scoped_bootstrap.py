@@ -1,10 +1,12 @@
 """Tests for LLM-driven scoped initial bootstrap and oversized directory summaries."""
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import test_workflow_bootstrap as fixtures
 
@@ -130,6 +132,91 @@ class ScopedBootstrapTests(unittest.TestCase):
         context = json.loads(ctx_path.read_text(encoding='utf-8'))
         self.assertEqual(context['discovery_scope'], ['src/billing/*', 'tests/billing/*'])
         self.assertNotIn('src/legacy/monolith.py', context['source_inputs'])
+
+    def test_installed_skill_dirs_and_symlinks_excluded_from_bootstrap_discovery(self):
+        for skill_dir in registration.SKILL_DIRS:
+            self._put(f'{skill_dir}/sample/SKILL.md', '# ' + ('s' * 50_000) + '\n')
+        self._put('.agents/hooks.json', '{"sdd-write-guard": {}}\n')
+
+        ext_dir = tempfile.TemporaryDirectory(prefix='sdd-linked-skill-')
+        self.addCleanup(ext_dir.cleanup)
+        ext_root = Path(ext_dir.name).resolve()
+        (ext_root / 'SKILL.md').write_text('# symlinked skill\n', encoding='utf-8')
+        link_path = self.root / '.agents/skills/linked-skill'
+        symlink_ctx = nullcontext()
+        try:
+            link_path.symlink_to(ext_root, target_is_directory=True)
+        except OSError:
+            link_path.mkdir(parents=True, exist_ok=True)
+            (link_path / 'SKILL.md').write_text('# symlinked skill\n', encoding='utf-8')
+            orig_is_symlink = Path.is_symlink
+
+            def fake_is_symlink(p):
+                if p == link_path:
+                    return True
+                return orig_is_symlink(p)
+
+            symlink_ctx = mock.patch.object(Path, 'is_symlink', fake_is_symlink)
+
+        with symlink_ctx:
+            summary = registration.directory_summary(self.root)
+            self.assertEqual(summary['symlinks_skipped'], 0)
+            summary_paths = {row['path'] for row in summary['directories']}
+            for skill_dir in registration.SKILL_DIRS:
+                self.assertNotIn(skill_dir, summary_paths)
+
+            all_inputs = registration.inputs(self.root)
+            self.assertIn('.agents/hooks.json', all_inputs)
+            for rel in all_inputs:
+                self.assertFalse(any(rel == d or rel.startswith(d + '/') for d in registration.SKILL_DIRS), rel)
+
+            excluded = registration.excluded_directories(self.root, ['src/billing/*'])
+            for skill_dir in registration.SKILL_DIRS:
+                self.assertNotIn(skill_dir, excluded)
+
+    def test_scoped_setup_host_stages_only_gitignore_and_leaves_prettierignore_untouched(self):
+        self._put('.gitignore', 'node_modules/\n# .sdd/runtime/\n')
+        self._put('.prettierignore', 'dist/')
+        before_prettier = (self.root / '.prettierignore').read_bytes()
+
+        seen_contexts = []
+
+        def worker(role, context, *_):
+            seen_contexts.append(context)
+            if context.get('task') == 'candidate_content_review':
+                return fixtures.accepted_content_review(context)
+            return self._billing_registration()
+
+        engine = workflow.Workflow(self.root, worker=worker)
+        engine.start(
+            'scoped-setup', 'Set up SDD for billing', 'user:req',
+            setup_host='antigravity',
+            scope=['src/billing/*', 'tests/billing/*'],
+        )
+        waiting = engine.advance('scoped-setup')
+        self.assertEqual(waiting['phase'], 'awaiting_registration', waiting)
+
+        plan_ctx = seen_contexts[0]
+        self.assertNotIn('.gitignore', plan_ctx['source_inputs'])
+        self.assertNotIn('.prettierignore', plan_ctx['source_inputs'])
+
+        preview = json.loads((self.root / waiting['interaction']['preview']).read_text(encoding='utf-8'))
+        ignore_map = {row['path']: row['added'] for row in preview['ignore_updates']}
+        self.assertEqual(ignore_map, {'.gitignore': ['.sdd/runtime/', '.sdd/changes/']})
+
+        approved = engine.approve('scoped-setup', waiting['interaction']['token'], 'user:approve', [])
+        self.assertEqual(approved['phase'], 'setup_complete')
+
+        gitignore_text = (self.root / '.gitignore').read_text(encoding='utf-8')
+        self.assertTrue(gitignore_text.startswith('node_modules/\n# .sdd/runtime/\n# SDD local runtime\n'))
+        gitignore_lines = gitignore_text.splitlines()
+        self.assertIn('.sdd/runtime/', gitignore_lines)
+        self.assertIn('.sdd/changes/', gitignore_lines)
+        self.assertNotIn('.agents/hooks.json', gitignore_lines)
+        self.assertNotIn('__pycache__/', gitignore_lines)
+        self.assertNotIn('*.pyc', gitignore_lines)
+
+        self.assertEqual((self.root / '.prettierignore').read_bytes(), before_prettier)
 
 
 if __name__ == '__main__':

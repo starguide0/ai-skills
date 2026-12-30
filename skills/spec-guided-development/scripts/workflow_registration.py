@@ -15,6 +15,7 @@ import workflow_questions
 from spec_runtime import require
 
 EXCLUDED_DIRS = frozenset({'.git', 'node_modules', '.venv', 'venv', '__pycache__'})
+SKILL_DIRS = ('.agents/skills', '.claude/skills', '.gemini/skills', '.codex/skills')
 SOURCE_EXTENSIONS = frozenset({
     '.py', '.js', '.ts', '.tsx', '.jsx', '.json', '.md', '.yaml', '.yml',
     '.toml', '.sql', '.rs', '.go', '.java', '.cs', '.html', '.css',
@@ -22,7 +23,19 @@ SOURCE_EXTENSIONS = frozenset({
 CONTROL_SCOPED_FILES = frozenset({
     '.sdd/config.json', '.sdd/freshness.json',
     '.codex/hooks.json', '.agents/hooks.json', '.claude/settings.json', '.gemini/settings.json',
+    '.gitignore',
 })
+
+
+def _is_skill_dir(rel_dir):
+    return any(rel_dir == prefix or rel_dir.startswith(prefix + '/') for prefix in SKILL_DIRS)
+
+
+def _is_excluded_dir(root, parent, rel_parent, name):
+    if name in EXCLUDED_DIRS or (Path(parent) == root / '.sdd' and name in ('runtime', 'changes')):
+        return True
+    rel_dir = (rel_parent / name).as_posix() if rel_parent.parts else name
+    return _is_skill_dir(rel_dir)
 
 
 def normalize_scope(scope):
@@ -83,23 +96,24 @@ def directory_summary(root, max_entries=30):
     top_has_subdirs = set()
     for parent, dirs, _ in os.walk(root, followlinks=False):
         rel_parent = Path(parent).relative_to(root)
-        dirs[:] = [d for d in sorted(dirs) if d not in EXCLUDED_DIRS
-                   and not (Path(parent) == root / '.sdd' and d in ('runtime', 'changes'))]
+        dirs[:] = [d for d in sorted(dirs) if not _is_excluded_dir(root, parent, rel_parent, d)]
         if len(rel_parent.parts) == 1 and dirs:
             top_has_subdirs.add(rel_parent.parts[0])
     for parent, dirs, files in os.walk(root, followlinks=False):
-        dirs[:] = [d for d in sorted(dirs) if d not in EXCLUDED_DIRS
-                   and not (Path(parent) == root / '.sdd' and d in ('runtime', 'changes'))]
+        rel_parent = Path(parent).relative_to(root)
+        dirs[:] = [d for d in sorted(dirs) if not _is_excluded_dir(root, parent, rel_parent, d)]
         for d in list(dirs):
             if (Path(parent) / d).is_symlink():
                 symlinks += 1
                 dirs.remove(d)
         for name in sorted(files):
             path = Path(parent) / name
+            rel = path.relative_to(root).as_posix()
+            if _is_skill_dir(rel):
+                continue
             if path.is_symlink():
                 symlinks += 1
                 continue
-            rel = path.relative_to(root).as_posix()
             parts = Path(rel).parts
             if len(parts) == 1:
                 bucket = '.'
@@ -138,16 +152,18 @@ def excluded_directories(root, scope):
     root = Path(root).resolve()
     excluded = []
     for child in sorted(root.iterdir(), key=lambda p: p.name):
-        if not child.is_dir() or child.is_symlink() or child.name in EXCLUDED_DIRS or child.name.startswith('.'):
+        if (not child.is_dir() or child.is_symlink() or child.name in EXCLUDED_DIRS
+                or child.name.startswith('.') or _is_skill_dir(child.name)):
             continue
         rel = child.name
         if _matches_scope(rel, patterns):
             continue
         if _dir_may_match(rel, patterns):
             for sub in sorted(child.iterdir(), key=lambda p: p.name):
-                if not sub.is_dir() or sub.is_symlink() or sub.name in EXCLUDED_DIRS or sub.name.startswith('.'):
-                    continue
                 sub_rel = rel + '/' + sub.name
+                if (not sub.is_dir() or sub.is_symlink() or sub.name in EXCLUDED_DIRS
+                        or sub.name.startswith('.') or _is_skill_dir(sub_rel)):
+                    continue
                 if not _matches_scope(sub_rel, patterns) and not _dir_may_match(sub_rel, patterns):
                     excluded.append(sub_rel)
         else:
@@ -173,7 +189,7 @@ def inputs(root, scope=None):
         rel_parent=Path(parent).relative_to(root)
         next_dirs=[]
         for d in sorted(dirs):
-            if d in EXCLUDED_DIRS or (Path(parent)==root/'.sdd' and d in ('runtime','changes')):
+            if _is_excluded_dir(root, parent, rel_parent, d):
                 continue
             rel_dir=(rel_parent/d).as_posix() if rel_parent.parts else d
             if patterns is not None and not _dir_may_match(rel_dir, patterns):
@@ -183,6 +199,8 @@ def inputs(root, scope=None):
         dirs[:]=next_dirs
         for name in sorted(files):
             path=Path(parent)/name;relative=path.relative_to(root).as_posix()
+            if _is_skill_dir(relative):
+                continue
             if patterns is not None:
                 in_scope=_matches_scope(relative, patterns)
                 if not in_scope and relative not in CONTROL_SCOPED_FILES:
@@ -201,6 +219,35 @@ def inputs(root, scope=None):
 
 
 def snapshot(root, scope=None):return sdd.object_hash(inputs(root, scope=scope))
+
+
+def _append_ignore_entries(path, header, entries):
+    existing = path.read_text(encoding='utf-8') if path.is_file() else ''
+    existing_entries = {
+        line.strip()
+        for line in existing.splitlines()
+        if line.strip() and not line.strip().startswith('#')
+    }
+    added = []
+    for entry in entries:
+        if entry and entry not in existing_entries and entry not in added:
+            added.append(entry)
+    if not added:
+        return None
+    block = header + '\n' + '\n'.join(added) + '\n'
+    prefix = '' if not existing else (existing if existing.endswith('\n') else existing + '\n')
+    return {'content': prefix + block, 'added': added}
+
+
+def ignore_targets(root):
+    """Build approval-gated .gitignore updates for pure SDD local runtime paths."""
+    root_path = Path(root).resolve()
+    gitignore_update = _append_ignore_entries(
+        sdd.safe(root_path, '.gitignore'),
+        '# SDD local runtime',
+        ['.sdd/runtime/', '.sdd/changes/'],
+    )
+    return {'.gitignore': gitignore_update} if gitignore_update is not None else {}
 
 
 def repository_package(root):

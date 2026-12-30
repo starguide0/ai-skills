@@ -780,6 +780,14 @@ class Workflow:
             preview['host_hook'] = {'host': host, **hook_preview}
             if host == 'codex':
                 preview['codex_hook'] = hook_preview
+            ignore_updates = []
+            for rel_path, info in registration.ignore_targets(self.root).items():
+                ignore_target = sdd.safe(self.root, rel_path)
+                package['targets'][rel_path] = info['content']
+                package['originals'][rel_path] = sdd.digest(ignore_target) if ignore_target.is_file() else None
+                ignore_updates.append({'path': rel_path, 'added': info['added']})
+            if ignore_updates:
+                preview['ignore_updates'] = ignore_updates
         sdd.write_json(sdd.safe(self.root,package_path),package)
         sdd.write_json(sdd.safe(self.root,preview_path),preview)
         job['registration_base']=registration.configuration(self.root)

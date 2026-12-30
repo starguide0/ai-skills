@@ -182,8 +182,8 @@ python -m venv .venv
 지원하는 호스트(`codex`, `antigravity`, `claude`, `gemini`) 어디서나 같은 절차로 프로젝트에 SDD를 연결할 수 있습니다.
 
 1. 대상 프로젝트를 사용 중인 호스트에서 열고 **“이 프로젝트에 SDD를 설정해줘”**라고 요청합니다. 에이전트는 내부적으로 `workflow.py start --setup-host <codex|antigravity|claude|gemini>`를 실행합니다. (`--setup-codex`는 `--setup-host codex`의 하위 호환 별칭입니다.)
-2. 등록 미리보기(`awaiting_registration`)에서 관리할 명세·코드·테스트 경로, 실행할 검사 명령, 호스트 훅 설정(`host_hook`)을 확인하고 승인합니다. 같은 디렉터리에 추가될 새 파일도 관리하려면 `src/payments/*`처럼 경로 패턴이 범위에 포함됐는지 확인합니다. Python 검사 명령을 등록할 때는 `verify --run` 중 `.pyc` 생성으로 `files_unchanged_during_checks=false` 오탐이 나지 않도록 `argv`에 `-B` 옵션(예: `["python", "-B", ...]`)을 넣거나 `.gitignore`에 `__pycache__/`를 포함합니다.
-3. 승인하면 실행기가 기존 설정을 보존하면서 해당 호스트의 훅 설정 파일(`.codex/hooks.json`, `.agents/hooks.json`, `.claude/settings.json`, `.gemini/settings.json`)을 설치하고 `setup_complete`로 종료합니다. 호스트별 별도 신뢰 승인이 필요한 경우(예: Codex의 **Review hooks** / **Settings → Hooks**) 호스트 앱에서 등록된 훅을 활성화합니다. [설정 상세 절차](references/workflow.md#project-setup)
+2. 등록 미리보기(`awaiting_registration`)에서 관리할 명세·코드·테스트 경로, 실행할 검사 명령, 호스트 훅 설정(`host_hook`), `.gitignore`에 추가될 SDD 로컬 런타임 경로(`.sdd/runtime/`, `.sdd/changes/`)를 확인하고 승인합니다. 같은 디렉터리에 추가될 새 파일도 관리하려면 `src/payments/*`처럼 경로 패턴이 범위에 포함됐는지 확인합니다. Python 검사 명령을 등록할 때는 `verify --run` 중 `.pyc` 생성으로 `files_unchanged_during_checks=false` 오탐이 나지 않도록 `argv`에 `-B` 옵션(예: `["python", "-B", ...]`)을 넣거나 `.gitignore`에 `__pycache__/`를 포함합니다.
+3. 승인하면 실행기가 기존 설정을 보존하면서 해당 호스트의 훅 설정 파일(`.codex/hooks.json`, `.agents/hooks.json`, `.claude/settings.json`, `.gemini/settings.json`)과 `.gitignore`의 `.sdd/runtime/`, `.sdd/changes/` 항목을 설치하고 `setup_complete`로 종료합니다. `.prettierignore`나 호스트 훅 경로·`__pycache__`는 자동으로 추가하지 않으므로, 팀 공유 저장소의 절대 경로 분리나 포매터 제외 설정은 [생태계별 설정 안내](references/ecosystem-notes.md)를 참고하세요. 호스트별 별도 신뢰 승인이 필요한 경우(예: Codex의 **Review hooks** / **Settings → Hooks**) 호스트 앱에서 등록된 훅을 활성화합니다. [설정 상세 절차](references/workflow.md#project-setup)
 
 ```mermaid
 flowchart TD
@@ -556,5 +556,6 @@ python -B $tdd --root $specExample diff-test --spec specs/booking.json --adapter
 - [대표 해시와 세션별 최신성](references/freshness.md)
 - [호스트 이벤트 연결](references/hooks.md)
 - [검토·보정 실행기](references/pipeline.md)
+- [생태계별 설정·포매터·훅 공유 안내](references/ecosystem-notes.md)
 
 기계 검사는 선언된 규칙과 실행한 사례를 대상으로 합니다. 사용자 의도가 모두 기록됐는지, 어댑터가 실제 상태를 관측하는지, 모든 분기·관계를 포함했는지는 별도 검토 대상입니다. 다음 AI에게는 확인된 근거와 이 불확실성을 함께 전달합니다.
